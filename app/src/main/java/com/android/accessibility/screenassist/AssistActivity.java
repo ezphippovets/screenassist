@@ -58,11 +58,11 @@ public class AssistActivity extends Activity {
         shiz.setText("2. grant shizuku");
         shiz.setOnClickListener(v -> setupShizuku());
 
-        Button thBtn = new Button(this);
-        thBtn.setText("3. start touch helper");
-        thBtn.setOnClickListener(v -> {
-            boolean ok = TouchHelper.start();
-            status.setText("touch helper: " + (ok ? "OK" : "FAILED"));
+        Button tmuxBtn = new Button(this);
+        tmuxBtn.setText("3. start touch mux");
+        tmuxBtn.setOnClickListener(v -> {
+            boolean ok = TouchMuxClient.start();
+            status.setText("touch mux: " + (ok ? "OK" : "FAILED"));
         });
 
         Button cap = new Button(this);
@@ -76,7 +76,7 @@ public class AssistActivity extends Activity {
         Button stop = new Button(this);
         stop.setText("5. stop all");
         stop.setOnClickListener(v -> {
-            TouchHelper.stop();
+            TouchMuxClient.stop();
             stopService(new Intent(this, CaptureService.class));
         });
 
@@ -120,7 +120,7 @@ public class AssistActivity extends Activity {
         ll.addView(status);
         ll.addView(a11y);
         ll.addView(shiz);
-        ll.addView(thBtn);
+        ll.addView(tmuxBtn);
         ll.addView(cap);
         ll.addView(stop);
         ll.addView(row);
@@ -143,7 +143,7 @@ public class AssistActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         status.setText("shiz=" + ShizukuInput.isReady()
-            + " th=" + TouchHelper.isRunning()
+            + " tmux=" + TouchMuxClient.isRunning()
             + " cap=" + CaptureService.isRunning
             + " start=" + (int)(prefs.getFloat("start_x", 0.30f) * 100) + "%,"
             + (int)(prefs.getFloat("start_y", 0.35f) * 100) + "%");
