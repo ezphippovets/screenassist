@@ -20,8 +20,14 @@ import android.os.IBinder;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.WindowManager;
+import java.io.File;
+import java.io.FileWriter;
+import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
+import java.util.Locale;
 
 public class CaptureService extends Service {
     public static volatile boolean isRunning = false;
@@ -43,8 +49,21 @@ public class CaptureService extends Service {
     private Humanizer hm = new Humanizer();
     private int frameCounter = 0;
 
+    // --- логирование в файл ---
+    private void log(String msg) {
+        Log.d(TAG, msg);
+        try {
+            File f = new File(getExternalFilesDir(null), "capture_log.txt");
+            FileWriter w = new FileWriter(f, true);
+            String time = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new Date());
+            w.write(time + " | " + msg + "\n");
+            w.close();
+        } catch (IOException ignored) {}
+    }
+
     @Override public void onCreate() {
         super.onCreate();
+        log("onCreate");
         ht = new HandlerThread("cv");
         ht.start();
         bg = new Handler(ht.getLooper());
@@ -58,6 +77,7 @@ public class CaptureService extends Service {
             NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
+        log("channel created");
     }
 
     private Notification notif() {
@@ -70,9 +90,11 @@ public class CaptureService extends Service {
     }
 
     @Override public int onStartCommand(Intent it, int f, int id) {
-        int code = it.getIntExtra("code", -1);
-        Intent data = it.getParcelableExtra("data");
+        log("onStartCommand, code=" + (it != null ? it.getIntExtra("code", -1) : "null"));
+        int code = it != null ? it.getIntExtra("code", -1) : -1;
+        Intent data = it != null ? it.getParcelableExtra("data") : null;
         if (code == -1 || data == null) {
+            log("invalid extras, stopSelf");
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -84,19 +106,22 @@ public class CaptureService extends Service {
         } else {
             startForeground(1, n);
         }
+        log("startForeground OK");
 
         // 2. Только теперь получаем проекцию
         try {
             MediaProjectionManager mpm = (MediaProjectionManager)
                 getSystemService(MEDIA_PROJECTION_SERVICE);
             proj = mpm.getMediaProjection(code, data);
+            log("getMediaProjection returned: " + (proj != null));
         } catch (Exception e) {
-            Log.e(TAG, "getMediaProjection failed", e);
+            log("getMediaProjection FAILED: " + e);
             stopSelf();
             return START_NOT_STICKY;
         }
 
         if (proj == null) {
+            log("proj == null, stopSelf");
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -104,19 +129,23 @@ public class CaptureService extends Service {
         // 3. Callback обязательно ДО createVirtualDisplay
         proj.registerCallback(new MediaProjection.Callback() {
             @Override public void onStop() {
+                log("MediaProjection onStop");
                 running = false;
                 isRunning = false;
                 stopSelf();
             }
         }, bg);
+        log("callback registered");
 
         // 4. VirtualDisplay
         try {
             updateSize();
+            log("size: real=" + realW + "x" + realH + " cap=" + capW + "x" + capH);
             createVirtualDisplay();
             isRunning = true;
+            log("VirtualDisplay created, isRunning=true");
         } catch (Exception e) {
-            Log.e(TAG, "createVirtualDisplay failed", e);
+            log("createVirtualDisplay FAILED: " + e);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -229,6 +258,7 @@ public class CaptureService extends Service {
     }
 
     @Override public void onDestroy() {
+        log("onDestroy");
         running = false;
         isRunning = false;
         if (vdisp != null) { vdisp.release(); vdisp = null; }
