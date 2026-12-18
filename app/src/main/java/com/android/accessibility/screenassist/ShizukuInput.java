@@ -10,7 +10,8 @@ import rikka.shizuku.ShizukuBinderWrapper;
 import rikka.shizuku.SystemServiceHelper;
 
 public final class ShizukuInput {
-    private static final int POINTER_ID = 100;
+    // валидный id в пределах 0..31, не пересекается с пальцами 0/1/2
+    private static final int POINTER_ID = 10;
     private static volatile Object inputManagerProxy;
     private static volatile Method injectMethod;
     private static volatile boolean ready = false;
@@ -23,14 +24,17 @@ public final class ShizukuInput {
             IBinder service = SystemServiceHelper.getSystemService("input");
             if (service == null) return false;
             IBinder wrapped = new ShizukuBinderWrapper(service);
+
             Class<?> stubClass = Class.forName("android.hardware.input.IInputManager$Stub");
             Method asInterface = stubClass.getMethod("asInterface", IBinder.class);
             Object proxy = asInterface.invoke(null, wrapped);
+
             Method inject = proxy.getClass().getMethod(
                 "injectInputEvent", InputEvent.class, int.class);
             inputManagerProxy = proxy;
             injectMethod = inject;
             ready = true;
+            Logger.log("ShizukuInput init OK");
             return true;
         } catch (Throwable t) {
             Logger.log("ShizukuInput init failed: " + t);
@@ -50,7 +54,6 @@ public final class ShizukuInput {
         }
     }
 
-    // возвращает true, если DOWN-событие реально прошло
     public static boolean swipe(float x1, float y1, float x2, float y2, long durMs) {
         if (!ready) return false;
         long downTime = SystemClock.uptimeMillis();
@@ -58,9 +61,13 @@ public final class ShizukuInput {
         MotionEvent down = MotionEvent.obtain(downTime, downTime,
             MotionEvent.ACTION_DOWN, 1, buildProps(), buildCoords(x1, y1),
             0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
-        boolean ok = inject(down);
+        boolean okDown = inject(down);
         down.recycle();
-        if (!ok) return false;
+
+        if (!okDown) {
+            Logger.log("DOWN inject=false at (" + (int)x1 + "," + (int)y1 + ")");
+            return false;
+        }
 
         int steps = Math.max(6, (int)(durMs / 15));
         for (int i = 1; i <= steps; i++) {
