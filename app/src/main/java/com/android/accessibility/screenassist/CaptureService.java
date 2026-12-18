@@ -18,12 +18,14 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.WindowManager;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 
 public class CaptureService extends Service {
     public static volatile boolean isRunning = false;
+    private static final String TAG = "CaptureService";
     private static final String CH = "sa";
     private static final int FOV_PX = 320;
     private static final int SCALE = 2;
@@ -75,7 +77,7 @@ public class CaptureService extends Service {
             return START_NOT_STICKY;
         }
 
-        // 1. СНАЧАЛА поднимаем foreground с типом mediaProjection
+        // 1. Сначала поднимаем foreground с правильным типом
         Notification n = notif();
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
@@ -83,16 +85,23 @@ public class CaptureService extends Service {
             startForeground(1, n);
         }
 
-        // 2. ТОЛЬКО ТЕПЕРЬ получаем проекцию
-        MediaProjectionManager mpm = (MediaProjectionManager)
-            getSystemService(MEDIA_PROJECTION_SERVICE);
-        proj = mpm.getMediaProjection(code, data);
+        // 2. Только теперь получаем проекцию
+        try {
+            MediaProjectionManager mpm = (MediaProjectionManager)
+                getSystemService(MEDIA_PROJECTION_SERVICE);
+            proj = mpm.getMediaProjection(code, data);
+        } catch (Exception e) {
+            Log.e(TAG, "getMediaProjection failed", e);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
         if (proj == null) {
             stopSelf();
             return START_NOT_STICKY;
         }
 
-        // 3. Callback — до createVirtualDisplay
+        // 3. Callback обязательно ДО createVirtualDisplay
         proj.registerCallback(new MediaProjection.Callback() {
             @Override public void onStop() {
                 running = false;
@@ -102,10 +111,16 @@ public class CaptureService extends Service {
         }, bg);
 
         // 4. VirtualDisplay
-        updateSize();
-        createVirtualDisplay();
+        try {
+            updateSize();
+            createVirtualDisplay();
+            isRunning = true;
+        } catch (Exception e) {
+            Log.e(TAG, "createVirtualDisplay failed", e);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
 
-        isRunning = true;
         return START_NOT_STICKY;
     }
 
