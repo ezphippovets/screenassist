@@ -13,37 +13,38 @@ public class Humanizer {
         matchStart = System.currentTimeMillis();
     }
 
+    // пауза между шагами — теперь 160..320мс, без «дёрганья»
     public long nextCooldownMs() {
-        int base = 55 + r.nextInt(90);
-        if (r.nextInt(100) < 8) base += 120 + r.nextInt(120);
+        int base = 160 + r.nextInt(160);
+        if (r.nextInt(100) < 10) base += 80 + r.nextInt(100);
         return base;
     }
 
+    // сила доводки — 0.10..0.22, чтобы не тащило прицел рывком
     public float strength() {
-        return 0.28f + r.nextFloat() * 0.30f;
+        return 0.10f + r.nextFloat() * 0.12f;
     }
 
+    // макс шаг за один свайп — 5..11 px
     public int maxStep() {
-        return 12 + r.nextInt(28);
+        return 5 + r.nextInt(7);
     }
 
+    // длительность свайпа — 70..140мс (плавное движение, а не мгновенный рывок)
     public long swipeDuration() {
-        return 10 + r.nextInt(18);
+        return 70 + r.nextInt(70);
     }
 
+    // лёгкий шум цели, без больших промахов
     public float[] jitterTarget(float tx, float ty) {
-        float jx = (r.nextFloat() - 0.5f) * 20f;
-        float jy = (r.nextFloat() - 0.5f) * 20f;
-        if (r.nextInt(100) < 15) {
-            jx += (r.nextBoolean() ? 1 : -1) * (18 + r.nextInt(22));
-            jy += (r.nextBoolean() ? 1 : -1) * (18 + r.nextInt(22));
-        }
+        float jx = (r.nextFloat() - 0.5f) * 10f;
+        float jy = (r.nextFloat() - 0.5f) * 10f;
         return new float[]{tx + jx, ty + jy};
     }
 
     public boolean shouldSkipThisTick() {
         if (suppressCounter > 0) { suppressCounter--; return true; }
-        if (r.nextInt(100) < 10) {
+        if (r.nextInt(100) < 15) {
             suppressCounter = r.nextInt(2);
             return true;
         }
@@ -55,7 +56,7 @@ public class Humanizer {
     }
 
     public boolean inKillPause() {
-        return System.currentTimeMillis() - lastKillGuess < 1800;
+        return System.currentTimeMillis() - lastKillGuess < 1400;
     }
 
     public boolean inSpawnPause() {
@@ -63,7 +64,7 @@ public class Humanizer {
     }
 
     public boolean randomHandsOff() {
-        return r.nextInt(1000) < 5;
+        return r.nextInt(1000) < 8;
     }
 
     public boolean cooldownElapsed() {
