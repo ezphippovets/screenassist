@@ -18,60 +18,118 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
+import android.view.WindowManager;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 
 public class CaptureService extends Service {
+    public static volatile boolean isRunning = false;
     private static final String CH = "sa";
     private static final int FOV_PX = 320;
+    private static final int SCALE = 2;
 
     private MediaProjection proj;
     private VirtualDisplay vdisp;
     private ImageReader reader;
-    private int W, H, DPI;
+    private int realW, realH, capW, capH, DPI;
 
-    private final HandlerThread ht = new HandlerThread("cv");
+    private HandlerThread ht;
     private Handler bg;
     private volatile boolean running = true;
 
     private CvEngine cv = new CvEngine();
     private Humanizer hm = new Humanizer();
+    private int frameCounter = 0;
 
     @Override public void onCreate() {
         super.onCreate();
+        ht = new HandlerThread("cv");
+        ht.start();
+        bg = new Handler(ht.getLooper());
+        createChannel();
+        hm.onMatchStart();
+    }
+
+    private void createChannel() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        NotificationChannel ch = new NotificationChannel(CH, "Screen Assist",
+            NotificationManager.IMPORTANCE_LOW);
+        ch.setShowBadge(false);
+        nm.createNotificationChannel(ch);
+    }
+
+    private Notification notif() {
+        return new Notification.Builder(this, CH)
+            .setContentTitle("Screen Assist")
+            .setContentText("running")
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setOngoing(true)
+            .build();
+    }
+
+    @Override public int onStartCommand(Intent it, int f, int id) {
+        int code = it.getIntExtra("code", -1);
+        Intent data = it.getParcelableExtra("data");
+        if (code == -1 || data == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
         Notification n = notif();
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
         } else {
             startForeground(1, n);
         }
-        ht.start();
-        bg = new Handler(ht.getLooper());
-        DisplayMetrics dm = getResources().getDisplayMetrics();
-        W = dm.widthPixels; H = dm.heightPixels; DPI = dm.densityDpi;
-        hm.onMatchStart();
-    }
-
-    @Override public int onStartCommand(Intent it, int f, int id) {
-        int code = it.getIntExtra("code", -1);
-        Intent data = it.getParcelableExtra("data");
-        if (code == -1 || data == null) { stopSelf(); return START_NOT_STICKY; }
 
         MediaProjectionManager mpm = (MediaProjectionManager)
             getSystemService(MEDIA_PROJECTION_SERVICE);
         proj = mpm.getMediaProjection(code, data);
+        if (proj == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
 
-        reader = ImageReader.newInstance(W, H, PixelFormat.RGBA_8888, 2);
-        vdisp = proj.createVirtualDisplay("sa", W, H, DPI,
+        proj.registerCallback(new MediaProjection.Callback() {
+            @Override public void onStop() {
+                running = false;
+                isRunning = false;
+                stopSelf();
+            }
+        }, bg);
+
+        updateSize();
+        createVirtualDisplay();
+
+        isRunning = true;
+        return START_NOT_STICKY;
+    }
+
+    private void updateSize() {
+        WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        DisplayMetrics dm = new DisplayMetrics();
+        wm.getDefaultDisplay().getRealMetrics(dm);
+        realW = dm.widthPixels;
+        realH = dm.heightPixels;
+        DPI = dm.densityDpi;
+        capW = Math.max(1, realW / SCALE);
+        capH = Math.max(1, realH / SCALE);
+    }
+
+    private void createVirtualDisplay() {
+        if (reader != null) { reader.close(); reader = null; }
+        if (vdisp != null) { vdisp.release(); vdisp = null; }
+
+        reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2);
+        vdisp = proj.createVirtualDisplay("sa", capW, capH, DPI,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader.getSurface(), null, bg);
-
         reader.setOnImageAvailableListener(this::onFrame, bg);
-        return START_NOT_STICKY;
     }
 
     private void onFrame(ImageReader r) {
         if (!running) return;
+
         AssistService svc = AssistService.INST != null ? AssistService.INST.get() : null;
         if (svc == null || !svc.isGameForeground()) return;
 
@@ -84,14 +142,15 @@ public class CaptureService extends Service {
             ByteBuffer buf = p.getBuffer();
             int rowStride = p.getRowStride();
             int pixelStride = p.getPixelStride();
+            int iw = img.getWidth();
+            int ih = img.getHeight();
 
-            ArrayList<CvEngine.Blob> blobs =
-                cv.scan(buf, rowStride, pixelStride, img.getWidth(), img.getHeight());
-
+            ArrayList<CvEngine.Blob> blobs = cv.scan(buf, rowStride, pixelStride, iw, ih);
             if (blobs.isEmpty()) return;
 
-            float cx = W / 2f, cy = H / 2f;
-            CvEngine.Blob target = cv.nearestToCenter(blobs, cx, cy, FOV_PX);
+            float capCx = iw / 2f;
+            float capCy = ih / 2f;
+            CvEngine.Blob target = cv.nearestToCenter(blobs, capCx, capCy, FOV_PX);
             if (target == null) return;
 
             if (hm.inSpawnPause()) return;
@@ -101,50 +160,62 @@ public class CaptureService extends Service {
             if (!hm.cooldownElapsed()) return;
 
             float[] jt = hm.jitterTarget(target.cx, target.cy);
-            float dx = jt[0] - cx;
-            float dy = jt[1] - cy;
-            float len = (float) Math.sqrt(dx*dx + dy*dy);
-            if (len < 4) return;
+            float dxCap = jt[0] - capCx;
+            float dyCap = jt[1] - capCy;
+            float lenCap = (float) Math.sqrt(dxCap*dxCap + dyCap*dyCap);
+            if (lenCap < 4) return;
 
-            float strength = hm.strength();
-            int maxStep = hm.maxStep();
-            float mvX = dx * strength;
-            float mvY = dy * strength;
-            float mvLen = (float) Math.sqrt(mvX*mvX + mvY*mvY);
-            if (mvLen > maxStep) {
-                mvX *= maxStep / mvLen;
-                mvY *= maxStep / mvLen;
+            float mvXCap = dxCap * hm.strength();
+            float mvYCap = dyCap * hm.strength();
+            float mvLen = (float) Math.sqrt(mvXCap*mvXCap + mvYCap*mvYCap);
+            int maxStepCap = hm.maxStep();
+            if (mvLen > maxStepCap) {
+                mvXCap *= maxStepCap / mvLen;
+                mvYCap *= maxStepCap / mvLen;
             }
 
-            mvX += (float)(Math.random() - 0.5) * 1.5f;
-            mvY += (float)(Math.random() - 0.5) * 1.5f;
+            mvXCap += (float)(Math.random() - 0.5) * 1.5f;
+            mvYCap += (float)(Math.random() - 0.5) * 1.5f;
+
+            float scaleX = realW / (float) iw;
+            float scaleY = realH / (float) ih;
+            float mvXReal = mvXCap * scaleX;
+            float mvYReal = mvYCap * scaleY;
+
+            float startX = realW * 0.60f;
+            float startY = realH * 0.50f;
 
             long dur = hm.swipeDuration();
-            svc.fireSwipe(cx, cy, cx + mvX, cy + mvY, dur);
+            svc.fireSwipe(startX, startY, startX + mvXReal, startY + mvYReal, dur);
             hm.markAim();
 
-            if (len > FOV_PX * 0.9f) hm.notifyLikelyKill();
+            if (lenCap > FOV_PX * 0.9f) hm.notifyLikelyKill();
 
         } finally {
             img.close();
         }
-    }
 
-    private Notification notif() {
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(
-            CH, "sa", NotificationManager.IMPORTANCE_MIN));
-        return new Notification.Builder(this, CH)
-            .setContentTitle("screen assist")
-            .setSmallIcon(android.R.drawable.ic_menu_view)
-            .build();
+        frameCounter++;
+        if (frameCounter % 30 == 0) {
+            WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+            DisplayMetrics dm = new DisplayMetrics();
+            wm.getDefaultDisplay().getRealMetrics(dm);
+            int nw = dm.widthPixels;
+            int nh = dm.heightPixels;
+            if (nw != realW || nh != realH) {
+                updateSize();
+                bg.post(this::createVirtualDisplay);
+            }
+        }
     }
 
     @Override public void onDestroy() {
         running = false;
-        if (vdisp != null) vdisp.release();
-        if (proj != null) proj.stop();
-        ht.quitSafely();
+        isRunning = false;
+        if (vdisp != null) { vdisp.release(); vdisp = null; }
+        if (reader != null) { reader.close(); reader = null; }
+        if (proj != null) { proj.stop(); proj = null; }
+        if (ht != null) ht.quitSafely();
         super.onDestroy();
     }
 
