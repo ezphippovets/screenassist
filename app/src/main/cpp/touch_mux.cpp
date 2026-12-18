@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <poll.h>
 #include <errno.h>
+#include <time.h>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -18,7 +19,6 @@
 #define VIRTUAL_SLOT 10
 #define TRACKING_ID  1001
 #define HEARTBEAT_MS 8000
-#define MAX_SLOTS    16
 
 static int real_fd = -1;
 static int uinput_fd = -1;
@@ -80,7 +80,10 @@ static int find_touchscreen() {
 
 static int setup_uinput(int real_fd) {
     int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
-    if (fd < 0) return -1;
+    if (fd < 0) {
+        fprintf(stderr, "TOUCHMUX uinput open failed errno=%d\n", errno);
+        return -1;
+    }
 
     ioctl(fd, UI_SET_EVBIT, EV_KEY);
     ioctl(fd, UI_SET_EVBIT, EV_ABS);
@@ -91,6 +94,10 @@ static int setup_uinput(int real_fd) {
     ioctl(fd, UI_SET_ABSBIT, ABS_MT_TRACKING_ID);
     ioctl(fd, UI_SET_ABSBIT, ABS_MT_POSITION_X);
     ioctl(fd, UI_SET_ABSBIT, ABS_MT_POSITION_Y);
+
+#ifdef INPUT_PROP_DIRECT
+    ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_DIRECT);
+#endif
 
     struct input_absinfo ai;
     ioctl(real_fd, EVIOCGABS(ABS_MT_POSITION_X), &ai);
@@ -141,7 +148,10 @@ static void emit_aim(int cmd, int x, int y) {
 
 static void network_thread(int port) {
     listen_fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (listen_fd < 0) return;
+    if (listen_fd < 0) {
+        fprintf(stderr, "TOUCHMUX socket failed errno=%d\n", errno);
+        return;
+    }
     int opt = 1;
     setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
 
@@ -149,12 +159,16 @@ static void network_thread(int port) {
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons(port);
-    if (bind(listen_fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) return;
+    if (bind(listen_fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+        fprintf(stderr, "TOUCHMUX bind failed errno=%d\n", errno);
+        return;
+    }
     listen(listen_fd, 1);
     fprintf(stderr, "TOUCHMUX listen %d\n", port);
 
     int client = accept(listen_fd, nullptr, nullptr);
     if (client < 0) return;
+    fprintf(stderr, "TOUCHMUX client connected\n");
 
     char buf[128];
     std::string line;
@@ -188,7 +202,8 @@ int main(int argc, char** argv) {
         if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) port = atoi(argv[i + 1]);
     }
 
-    fprintf(stderr, "TOUCHMUX start uid=%d\n", getuid());
+    fprintf(stderr, "TOUCHMUX start uid=%d port=%d\n", getuid(), port);
+
     real_fd = find_touchscreen();
     if (real_fd < 0) {
         fprintf(stderr, "TOUCHMUX no touchscreen\n");
@@ -196,7 +211,7 @@ int main(int argc, char** argv) {
     }
 
     int grab = ioctl(real_fd, EVIOCGRAB, 1);
-    fprintf(stderr, "TOUCHMUX grab=%d\n", grab);
+    fprintf(stderr, "TOUCHMUX grab=%d errno=%d\n", grab, grab < 0 ? errno : 0);
     if (grab < 0) {
         close(real_fd);
         return 1;
@@ -209,6 +224,7 @@ int main(int argc, char** argv) {
         close(real_fd);
         return 1;
     }
+    fprintf(stderr, "TOUCHMUX uinput ready\n");
 
     std::thread net(network_thread, port);
     net.detach();

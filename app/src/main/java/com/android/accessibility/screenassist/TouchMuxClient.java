@@ -16,7 +16,10 @@ public final class TouchMuxClient {
     public static boolean start() {
         if (running) return true;
         Context ctx = Logger.getAppContext();
-        if (ctx == null) return false;
+        if (ctx == null) {
+            Logger.log("TouchMux: appCtx null");
+            return false;
+        }
 
         try {
             File soFile = new File(ctx.getApplicationInfo().nativeLibraryDir, "libtouch_mux.so");
@@ -28,23 +31,24 @@ public final class TouchMuxClient {
                 return false;
             }
 
+            String linker = new File("/system/bin/linker64").exists()
+                ? "/system/bin/linker64" : "/system/bin/linker";
+
+            String[] cmd = new String[]{linker, soPath, "--port", String.valueOf(PORT)};
+            Logger.log("TouchMux cmd: " + java.util.Arrays.toString(cmd));
+
             Class<?> shizukuClass = Class.forName("rikka.shizuku.Shizuku");
             Method newProcess = shizukuClass.getDeclaredMethod(
                 "newProcess", String[].class, String[].class, String.class);
             newProcess.setAccessible(true);
 
-            Object proc = newProcess.invoke(
-                null,
-                new String[]{soPath, "--port", String.valueOf(PORT)},
-                null,
-                null
-            );
+            Object proc = newProcess.invoke(null, new Object[]{cmd, null, null});
             if (proc == null) {
                 Logger.log("TouchMux: process null");
                 return false;
             }
 
-            for (int i = 0; i < 40; i++) {
+            for (int i = 0; i < 50; i++) {
                 try {
                     socket = new Socket("127.0.0.1", PORT);
                     out = socket.getOutputStream();
