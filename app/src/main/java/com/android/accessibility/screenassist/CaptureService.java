@@ -48,8 +48,8 @@ public class CaptureService extends Service {
     private CvEngine cv = new CvEngine();
     private Humanizer hm = new Humanizer();
     private int frameCounter = 0;
+    private int logCounter = 0;
 
-    // --- логирование в файл ---
     private void log(String msg) {
         Log.d(TAG, msg);
         try {
@@ -81,25 +81,29 @@ public class CaptureService extends Service {
     }
 
     private Notification notif() {
-        return new Notification.Builder(this, CH)
-            .setContentTitle("Screen Assist")
-            .setContentText("running")
-            .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setOngoing(true)
-            .build();
+        if (Build.VERSION.SDK_INT >= 26) {
+            return new Notification.Builder(this, CH)
+                .setContentTitle("Screen Assist")
+                .setContentText("running")
+                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .setOngoing(true)
+                .build();
+        } else {
+            return new Notification.Builder(this)
+                .setContentTitle("Screen Assist")
+                .setContentText("running")
+                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .setOngoing(true)
+                .build();
+        }
     }
 
     @Override public int onStartCommand(Intent it, int f, int id) {
-        log("onStartCommand, code=" + (it != null ? it.getIntExtra("code", -1) : "null"));
         int code = it != null ? it.getIntExtra("code", -1) : -1;
         Intent data = it != null ? it.getParcelableExtra("data") : null;
-        if (code == -1 || data == null) {
-            log("invalid extras, stopSelf");
-            stopSelf();
-            return START_NOT_STICKY;
-        }
+        log("onStartCommand code=" + code + " data=" + (data != null));
 
-        // 1. Сначала поднимаем foreground с правильным типом
+        // 1. ВСЕГДА сначала foreground, иначе Android 16 убьёт сервис
         Notification n = notif();
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
@@ -108,7 +112,14 @@ public class CaptureService extends Service {
         }
         log("startForeground OK");
 
-        // 2. Только теперь получаем проекцию
+        // 2. Проверяем data (code=-1 это нормальный RESULT_OK)
+        if (data == null) {
+            log("data == null, stopSelf");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        // 3. Получаем проекцию
         try {
             MediaProjectionManager mpm = (MediaProjectionManager)
                 getSystemService(MEDIA_PROJECTION_SERVICE);
@@ -126,7 +137,7 @@ public class CaptureService extends Service {
             return START_NOT_STICKY;
         }
 
-        // 3. Callback обязательно ДО createVirtualDisplay
+        // 4. Callback ДО createVirtualDisplay
         proj.registerCallback(new MediaProjection.Callback() {
             @Override public void onStop() {
                 log("MediaProjection onStop");
@@ -137,10 +148,10 @@ public class CaptureService extends Service {
         }, bg);
         log("callback registered");
 
-        // 4. VirtualDisplay
+        // 5. VirtualDisplay
         try {
             updateSize();
-            log("size: real=" + realW + "x" + realH + " cap=" + capW + "x" + capH);
+            log("size real=" + realW + "x" + realH + " cap=" + capW + "x" + capH);
             createVirtualDisplay();
             isRunning = true;
             log("VirtualDisplay created, isRunning=true");
@@ -194,6 +205,12 @@ public class CaptureService extends Service {
             int ih = img.getHeight();
 
             ArrayList<CvEngine.Blob> blobs = cv.scan(buf, rowStride, pixelStride, iw, ih);
+
+            logCounter++;
+            if (logCounter % 60 == 0) {
+                log("frame " + iw + "x" + ih + " blobs=" + blobs.size());
+            }
+
             if (blobs.isEmpty()) return;
 
             float capCx = iw / 2f;
@@ -210,12 +227,12 @@ public class CaptureService extends Service {
             float[] jt = hm.jitterTarget(target.cx, target.cy);
             float dxCap = jt[0] - capCx;
             float dyCap = jt[1] - capCy;
-            float lenCap = (float) Math.sqrt(dxCap*dxCap + dyCap*dyCap);
+            float lenCap = (float) Math.sqrt(dxCap * dxCap + dyCap * dyCap);
             if (lenCap < 4) return;
 
             float mvXCap = dxCap * hm.strength();
             float mvYCap = dyCap * hm.strength();
-            float mvLen = (float) Math.sqrt(mvXCap*mvXCap + mvYCap*mvYCap);
+            float mvLen = (float) Math.sqrt(mvXCap * mvXCap + mvYCap * mvYCap);
             int maxStepCap = hm.maxStep();
             if (mvLen > maxStepCap) {
                 mvXCap *= maxStepCap / mvLen;
@@ -230,7 +247,7 @@ public class CaptureService extends Service {
             float mvXReal = mvXCap * scaleX;
             float mvYReal = mvYCap * scaleY;
 
-            float startX = realW * 0.60f;
+            float startX = realW * 0.65f;
             float startY = realH * 0.50f;
 
             long dur = hm.swipeDuration();
