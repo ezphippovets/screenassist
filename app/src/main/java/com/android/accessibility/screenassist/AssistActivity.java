@@ -29,7 +29,6 @@ public class AssistActivity extends Activity {
         status.setText("status: idle");
         status.setTextSize(18);
 
-        // Запрос POST_NOTIFICATIONS на Android 13+
         if (Build.VERSION.SDK_INT >= 33) {
             if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                     != PackageManager.PERMISSION_GRANTED) {
@@ -86,7 +85,6 @@ public class AssistActivity extends Activity {
             Intent svc = new Intent(this, CaptureService.class);
             svc.putExtra("code", res);
             svc.putExtra("data", data);
-            // На Android 8+ используем startForegroundService
             if (Build.VERSION.SDK_INT >= 26) {
                 startForegroundService(svc);
             } else {
