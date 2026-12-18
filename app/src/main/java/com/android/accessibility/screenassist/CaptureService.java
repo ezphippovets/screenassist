@@ -7,6 +7,9 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
@@ -20,6 +23,8 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
 import android.view.WindowManager;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
@@ -74,7 +79,6 @@ public class CaptureService extends Service {
             NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
-        Logger.log("channel created");
     }
 
     private Notification notif() {
@@ -106,7 +110,6 @@ public class CaptureService extends Service {
         } else {
             startForeground(1, n);
         }
-        Logger.log("startForeground OK");
 
         if (data == null) {
             stopSelf();
@@ -146,6 +149,12 @@ public class CaptureService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+
+        // пробуем стартовать TouchHelper
+        bg.post(() -> {
+            boolean ok = TouchHelper.start();
+            Logger.log("TouchHelper start: " + ok);
+        });
 
         return START_NOT_STICKY;
     }
@@ -195,6 +204,46 @@ public class CaptureService extends Service {
         velY = 0;
     }
 
+    private void saveDebugFrame(Image img, ArrayList<CvEngine.Blob> blobs,
+                                CvEngine.Blob target, float startX, float startY) {
+        try {
+            int iw = img.getWidth();
+            int ih = img.getHeight();
+            Image.Plane p = img.getPlanes()[0];
+            ByteBuffer buf = p.getBuffer();
+
+            Bitmap bmp = Bitmap.createBitmap(iw, ih, Bitmap.Config.ARGB_8888);
+            bmp.copyPixelsFromBuffer(buf);
+
+            Canvas c = new Canvas(bmp);
+            Paint paint = new Paint();
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(3);
+
+            paint.setColor(0xFF00FF00);
+            for (CvEngine.Blob b : blobs) {
+                c.drawRect(b.cx - b.w / 2f, b.cy - b.h / 2f,
+                           b.cx + b.w / 2f, b.cy + b.h / 2f, paint);
+            }
+            if (target != null) {
+                paint.setColor(0xFFFF0000);
+                c.drawCircle(target.cx, target.cy, 20, paint);
+                c.drawLine(target.cx - 30, target.cy, target.cx + 30, target.cy, paint);
+                c.drawLine(target.cx, target.cy - 30, target.cx, target.cy + 30, paint);
+            }
+            paint.setColor(0xFF00FFFF);
+            c.drawCircle(startX, startY, 15, paint);
+
+            File out = new File(getExternalFilesDir(null), "debug_frame.png");
+            FileOutputStream fos = new FileOutputStream(out);
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
+            fos.close();
+            bmp.recycle();
+        } catch (Throwable t) {
+            Logger.log("saveDebugFrame failed: " + t);
+        }
+    }
+
     private void onFrame(ImageReader r) {
         if (!running) return;
 
@@ -215,21 +264,38 @@ public class CaptureService extends Service {
 
             logCounter++;
             if (logCounter % 45 == 0) {
-                Logger.log("frame " + iw + "x" + ih + " blobs=" + blobs.size()
-                    + " shizuku=" + ShizukuInput.isReady()
-                    + " vel=(" + (int)velX + "," + (int)velY + ")");
+                StringBuilder sb = new StringBuilder();
+                for (CvEngine.Blob b : blobs) {
+                    sb.append("[").append((int)b.cx).append(",").append((int)b.cy)
+                      .append(" ").append(b.w).append("x").append(b.h)
+                      .append(b.aimHead ? "H" : "").append("]");
+                }
+                Logger.log("frame " + iw + "x" + ih
+                    + " blobs=" + blobs.size()
+                    + " " + sb.toString()
+                    + " th=" + TouchHelper.isRunning());
             }
 
             if (blobs.isEmpty()) {
                 resetPredict();
                 return;
             }
-            if (!ShizukuInput.isReady()) return;
 
             float capCx = iw / 2f;
             float capCy = ih / 2f;
             CvEngine.Blob target = cv.nearestToCenter(blobs, capCx, capCy, FOV_PX);
+
+            float startFx = prefs.getFloat("start_x", 0.30f);
+            float startFy = prefs.getFloat("start_y", 0.35f);
+            float startXcap = startFx * iw;
+            float startYcap = startFy * ih;
+
+            if (logCounter % 180 == 0) {
+                saveDebugFrame(img, blobs, target, startXcap, startYcap);
+            }
+
             if (target == null) return;
+            if (!TouchHelper.isRunning()) return;
 
             long now = System.currentTimeMillis();
             updateVelocity(target.cx, target.cy, now);
@@ -271,21 +337,34 @@ public class CaptureService extends Service {
             float mvXReal = mvXCap * scaleX;
             float mvYReal = mvYCap * scaleY;
 
-            // стартовая точка из настроек (по умолчанию 30% X, 35% Y)
-            float startX = prefs.getFloat("start_x", 0.30f) * realW;
-            float startY = prefs.getFloat("start_y", 0.35f) * realH;
+            float startX = startF * realW;
+            float startY = startFy * realH;
 
             long dur = 30 + hm.swipeDuration() / 2;
+
             final float fx = startX, fy = startY;
             final float fx2 = startX + mvXReal, fy2 = startY + mvYReal;
             final long fdur = dur;
             final float fPredX = predX, fPredY = predY;
+
+            Logger.log("AIM target=(" + (int)target.cx + "," + (int)target.cy + ")"
+                + " pred=(" + (int)fPredX + "," + (int)fPredY + ")"
+                + " start=(" + (int)fx + "," + (int)fy + ")"
+                + " to=(" + (int)fx2 + "," + (int)fy2 + ")"
+                + " dur=" + fdur);
+
             swipeExec.execute(() -> {
-                boolean ok = ShizukuInput.swipe(fx, fy, fx2, fy2, fdur);
-                Logger.log("SWIPE ok=" + ok
-                    + " pred=(" + (int)fPredX + "," + (int)fPredY + ")"
-                    + " from=(" + (int)fx + "," + (int)fy + ")"
-                    + " to=(" + (int)fx2 + "," + (int)fy2 + ") dur=" + fdur);
+                TouchHelper.aimDown(fx, fy);
+                int steps = Math.max(4, (int)(fdur / 15));
+                for (int i = 1; i <= steps; i++) {
+                    float t = i / (float)steps;
+                    float x = fx + (fx2 - fx) * t;
+                    float y = fy + (fy2 - fy) * t;
+                    TouchHelper.aimMove(x, y);
+                    try { Thread.sleep(Math.max(8, fdur / steps)); }
+                    catch (InterruptedException ignored) {}
+                }
+                TouchHelper.aimUp();
             });
             hm.markAim();
 
@@ -297,6 +376,7 @@ public class CaptureService extends Service {
 
         frameCounter++;
         if (frameCounter % 30 == 0) {
+            TouchHelper.heartbeat();
             WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
             DisplayMetrics dm = new DisplayMetrics();
             wm.getDefaultDisplay().getRealMetrics(dm);
@@ -313,6 +393,7 @@ public class CaptureService extends Service {
         Logger.log("onDestroy");
         running = false;
         isRunning = false;
+        TouchHelper.stop();
         swipeExec.shutdownNow();
         if (vdisp != null) { vdisp.release(); vdisp = null; }
         if (reader != null) { reader.close(); reader = null; }
