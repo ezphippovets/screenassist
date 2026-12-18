@@ -13,38 +13,33 @@ public class Humanizer {
         matchStart = System.currentTimeMillis();
     }
 
-    // пауза между шагами — теперь 160..320мс, без «дёрганья»
     public long nextCooldownMs() {
-        int base = 160 + r.nextInt(160);
-        if (r.nextInt(100) < 10) base += 80 + r.nextInt(100);
+        int base = 200 + r.nextInt(300);
+        if (r.nextInt(100) < 8) base += 150 + r.nextInt(200);
         return base;
     }
 
-    // сила доводки — 0.10..0.22, чтобы не тащило прицел рывком
     public float strength() {
-        return 0.10f + r.nextFloat() * 0.12f;
+        return 0.15f + r.nextFloat() * 0.20f;
     }
 
-    // макс шаг за один свайп — 5..11 px
     public int maxStep() {
-        return 5 + r.nextInt(7);
+        return 5 + r.nextInt(8);
     }
 
-    // длительность свайпа — 70..140мс (плавное движение, а не мгновенный рывок)
     public long swipeDuration() {
-        return 70 + r.nextInt(70);
+        return 80 + r.nextInt(80);
     }
 
-    // лёгкий шум цели, без больших промахов
     public float[] jitterTarget(float tx, float ty) {
-        float jx = (r.nextFloat() - 0.5f) * 10f;
-        float jy = (r.nextFloat() - 0.5f) * 10f;
+        float jx = (r.nextFloat() - 0.5f) * 8f;
+        float jy = (r.nextFloat() - 0.5f) * 8f;
         return new float[]{tx + jx, ty + jy};
     }
 
     public boolean shouldSkipThisTick() {
         if (suppressCounter > 0) { suppressCounter--; return true; }
-        if (r.nextInt(100) < 15) {
+        if (r.nextInt(100) < 10) {
             suppressCounter = r.nextInt(2);
             return true;
         }
@@ -56,15 +51,15 @@ public class Humanizer {
     }
 
     public boolean inKillPause() {
-        return System.currentTimeMillis() - lastKillGuess < 1400;
+        return System.currentTimeMillis() - lastKillGuess < 1500;
     }
 
     public boolean inSpawnPause() {
-        return System.currentTimeMillis() - matchStart < 700;
+        return System.currentTimeMillis() - matchStart < 900;
     }
 
     public boolean randomHandsOff() {
-        return r.nextInt(1000) < 8;
+        return r.nextInt(1000) < 6;
     }
 
     public boolean cooldownElapsed() {
