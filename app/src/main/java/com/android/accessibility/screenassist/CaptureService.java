@@ -20,14 +20,8 @@ import android.os.IBinder;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.WindowManager;
-import java.io.File;
-import java.io.FileWriter;
-import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -35,7 +29,7 @@ public class CaptureService extends Service {
     public static volatile boolean isRunning = false;
     private static final String TAG = "CaptureService";
     private static final String CH = "sa";
-    private static final int FOV_PX = 280;
+    private static final int FOV_PX = 300;
     private static final int SCALE = 2;
 
     private MediaProjection proj;
@@ -54,20 +48,11 @@ public class CaptureService extends Service {
 
     private final ExecutorService swipeExec = Executors.newSingleThreadExecutor();
 
-    private void log(String msg) {
-        Log.d(TAG, msg);
-        try {
-            File f = new File(getExternalFilesDir(null), "capture_log.txt");
-            FileWriter w = new FileWriter(f, true);
-            String time = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new Date());
-            w.write(time + " | " + msg + "\n");
-            w.close();
-        } catch (IOException ignored) {}
-    }
-
     @Override public void onCreate() {
         super.onCreate();
-        log("onCreate");
+        Logger.init(this);
+        AdsTracker.init(this);
+        Logger.log("onCreate");
         ht = new HandlerThread("cv");
         ht.start();
         bg = new Handler(ht.getLooper());
@@ -81,7 +66,7 @@ public class CaptureService extends Service {
             NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
-        log("channel created");
+        Logger.log("channel created");
     }
 
     private Notification notif() {
@@ -105,7 +90,7 @@ public class CaptureService extends Service {
     @Override public int onStartCommand(Intent it, int f, int id) {
         int code = it != null ? it.getIntExtra("code", -1) : -1;
         Intent data = it != null ? it.getParcelableExtra("data") : null;
-        log("onStartCommand code=" + code + " data=" + (data != null));
+        Logger.log("onStartCommand code=" + code + " data=" + (data != null));
 
         Notification n = notif();
         if (Build.VERSION.SDK_INT >= 29) {
@@ -113,10 +98,9 @@ public class CaptureService extends Service {
         } else {
             startForeground(1, n);
         }
-        log("startForeground OK");
+        Logger.log("startForeground OK");
 
         if (data == null) {
-            log("data == null, stopSelf");
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -125,37 +109,32 @@ public class CaptureService extends Service {
             MediaProjectionManager mpm = (MediaProjectionManager)
                 getSystemService(MEDIA_PROJECTION_SERVICE);
             proj = mpm.getMediaProjection(code, data);
-            log("getMediaProjection returned: " + (proj != null));
         } catch (Exception e) {
-            log("getMediaProjection FAILED: " + e);
+            Logger.log("getMediaProjection FAILED: " + e);
             stopSelf();
             return START_NOT_STICKY;
         }
 
         if (proj == null) {
-            log("proj == null, stopSelf");
             stopSelf();
             return START_NOT_STICKY;
         }
 
         proj.registerCallback(new MediaProjection.Callback() {
             @Override public void onStop() {
-                log("MediaProjection onStop");
                 running = false;
                 isRunning = false;
                 stopSelf();
             }
         }, bg);
-        log("callback registered");
 
         try {
             updateSize();
-            log("size real=" + realW + "x" + realH + " cap=" + capW + "x" + capH);
             createVirtualDisplay();
             isRunning = true;
-            log("VirtualDisplay created, isRunning=true");
+            Logger.log("VirtualDisplay created " + capW + "x" + capH);
         } catch (Exception e) {
-            log("createVirtualDisplay FAILED: " + e);
+            Logger.log("createVirtualDisplay FAILED: " + e);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -185,6 +164,26 @@ public class CaptureService extends Service {
         reader.setOnImageAvailableListener(this::onFrame, bg);
     }
 
+    private boolean isAdsVisually(ByteBuffer buf, int rowStride, int pixelStride, int iw, int ih) {
+        int cx = iw / 2, cy = ih / 2;
+        int r = Math.max(18, iw / 28);
+        int dark = 0, total = 0;
+        for (int y = cy - r; y <= cy + r; y += 2) {
+            if (y < 0 || y >= ih) continue;
+            int rowOff = y * rowStride;
+            for (int x = cx - r; x <= cx + r; x += 2) {
+                if (x < 0 || x >= iw) continue;
+                int off = rowOff + x * pixelStride;
+                int rr = buf.get(off) & 0xFF;
+                int gg = buf.get(off + 1) & 0xFF;
+                int bb = buf.get(off + 2) & 0xFF;
+                total++;
+                if (rr < 60 && gg < 60 && bb < 60) dark++;
+            }
+        }
+        return total > 0 && (dark * 100 / total) > 14;
+    }
+
     private void onFrame(ImageReader r) {
         if (!running) return;
 
@@ -200,17 +199,27 @@ public class CaptureService extends Service {
             int iw = img.getWidth();
             int ih = img.getHeight();
 
+            boolean adsNow;
+            if (AdsTracker.isAvailable() && AdsTracker.isCalibrated()) {
+                adsNow = AdsTracker.isAdsHeld();
+            } else {
+                adsNow = isAdsVisually(buf, rowStride, pixelStride, iw, ih);
+            }
+            boolean requireAds = AdsTracker.isAdsOnlyEnabled();
+
             ArrayList<CvEngine.Blob> blobs = cv.scan(buf, rowStride, pixelStride,
                                                      iw, ih, FOV_PX);
 
             logCounter++;
             if (logCounter % 45 == 0) {
-                log("frame " + iw + "x" + ih + " blobs=" + blobs.size()
-                    + " shizuku=" + ShizukuInput.isReady());
+                Logger.log("frame " + iw + "x" + ih + " blobs=" + blobs.size()
+                    + " shizuku=" + ShizukuInput.isReady()
+                    + " ads=" + adsNow + " reqAds=" + requireAds);
             }
 
             if (blobs.isEmpty()) return;
             if (!ShizukuInput.isReady()) return;
+            if (requireAds && !adsNow) return;
 
             float capCx = iw / 2f;
             float capCy = ih / 2f;
@@ -227,7 +236,7 @@ public class CaptureService extends Service {
             float dxCap = jt[0] - capCx;
             float dyCap = jt[1] - capCy;
             float lenCap = (float) Math.sqrt(dxCap * dxCap + dyCap * dyCap);
-            if (lenCap < 5) return;
+            if (lenCap < 10) return;
 
             float mvXCap = dxCap * hm.strength();
             float mvYCap = dyCap * hm.strength();
@@ -243,9 +252,10 @@ public class CaptureService extends Service {
             float mvXReal = mvXCap * scaleX;
             float mvYReal = mvYCap * scaleY;
 
-            // старт в верхнем центре, шальной pointer id 100 — не конфликтует с пальцами
+            // Старт в центральной зоне обзора — камера реально реагирует.
+            // pointerId = 100 отдельный, пальцы 0/1/2 не сбрасываются.
             float startX = realW * 0.5f;
-            float startY = realH * 0.08f;
+            float startY = realH * 0.5f;
 
             long dur = hm.swipeDuration();
             final float fx = startX, fy = startY;
@@ -255,8 +265,10 @@ public class CaptureService extends Service {
             hm.markAim();
 
             if (logCounter % 45 == 0) {
-                log("AIM target=(" + (int)target.cx + "," + (int)target.cy + ")"
-                    + " len=" + (int)lenCap + " move=(" + (int)mvXReal + "," + (int)mvYReal + ")");
+                Logger.log("AIM target=(" + (int)target.cx + "," + (int)target.cy + ")"
+                    + " head=" + target.aimHead
+                    + " len=" + (int)lenCap
+                    + " move=(" + (int)mvXReal + "," + (int)mvYReal + ")");
             }
 
             if (lenCap > FOV_PX * 0.9f) hm.notifyLikelyKill();
@@ -280,7 +292,7 @@ public class CaptureService extends Service {
     }
 
     @Override public void onDestroy() {
-        log("onDestroy");
+        Logger.log("onDestroy");
         running = false;
         isRunning = false;
         swipeExec.shutdownNow();
