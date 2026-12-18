@@ -75,7 +75,7 @@ public class CaptureService extends Service {
             return START_NOT_STICKY;
         }
 
-        // 1. Сначала поднимаем foreground с правильным типом
+        // 1. СНАЧАЛА поднимаем foreground с типом mediaProjection
         Notification n = notif();
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
@@ -83,7 +83,7 @@ public class CaptureService extends Service {
             startForeground(1, n);
         }
 
-        // 2. Получаем проекцию
+        // 2. ТОЛЬКО ТЕПЕРЬ получаем проекцию
         MediaProjectionManager mpm = (MediaProjectionManager)
             getSystemService(MEDIA_PROJECTION_SERVICE);
         proj = mpm.getMediaProjection(code, data);
@@ -92,7 +92,7 @@ public class CaptureService extends Service {
             return START_NOT_STICKY;
         }
 
-        // 3. Обязательно регистрируем Callback ДО createVirtualDisplay()
+        // 3. Callback — до createVirtualDisplay
         proj.registerCallback(new MediaProjection.Callback() {
             @Override public void onStop() {
                 running = false;
@@ -101,7 +101,7 @@ public class CaptureService extends Service {
             }
         }, bg);
 
-        // 4. Создаём VirtualDisplay
+        // 4. VirtualDisplay
         updateSize();
         createVirtualDisplay();
 
