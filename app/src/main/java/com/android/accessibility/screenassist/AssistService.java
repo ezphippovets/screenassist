@@ -21,11 +21,6 @@ public class AssistService extends AccessibilityService {
         if (e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence pkg = e.getPackageName();
         gameForeground = pkg != null && GAME.contentEquals(pkg);
-
-        // Если игра свернулась — останавливаем захват, чтобы не палить сервис
-        if (!gameForeground) {
-            stopService(new Intent(this, CaptureService.class));
-        }
     }
 
     public boolean isGameForeground() { return gameForeground; }
@@ -35,7 +30,7 @@ public class AssistService extends AccessibilityService {
         p.moveTo(fromX, fromY);
         p.lineTo(toX, toY);
         GestureDescription.StrokeDescription s =
-            new GestureDescription.StrokeDescription(p, 0, durMs);
+            new GestureDescription.StrokeDescription(p, 0, Math.max(1, durMs));
         dispatchGesture(new GestureDescription.Builder().addStroke(s).build(),
                         null, null);
     }
