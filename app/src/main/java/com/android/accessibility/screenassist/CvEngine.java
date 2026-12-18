@@ -15,12 +15,10 @@ public class CvEngine {
     }
 
     private static final int STEP = 2;
-
     private static final int MIN_W = 4, MAX_W = 75;
     private static final int MIN_H = 3, MAX_H = 24;
     private static final int MIN_AREA = 16;
     private static final int MAX_AREA = 900;
-
     private static final float MIN_ASPECT = 0.45f;
     private static final float MAX_ASPECT = 3.4f;
     private static final float MIN_FILL = 0.38f;
@@ -102,20 +100,18 @@ public class CvEngine {
                 float aspect = (float) bw / (float) bh;
                 if (aspect < MIN_ASPECT || aspect > MAX_ASPECT) continue;
 
-                // отсекаем кольца мишеней и тонкие дуги
                 float fill = (count * STEP * STEP) / (float) area;
                 if (fill < MIN_FILL) continue;
 
                 float cx = (minx + maxx) * 0.5f * STEP;
                 float cy = (miny + maxy) * 0.5f * STEP;
 
-                // Если маркер маленький/узкий — вероятно видна только голова/плечо: целимся выше.
-                // Если маркер полноразмерный — целимся в центр груди (ниже маркера).
-                boolean aimHead = (bh <= 6 || bw <= 8);
+                // голова — только если маркер совсем крошечный
+                boolean aimHead = (bh <= 4 && bw <= 7);
                 if (aimHead) {
-                    cy -= 8f;
+                    cy -= 6f;
                 } else {
-                    cy += 12f;
+                    cy += 10f;   // центр груди
                 }
 
                 out.add(new Blob(cx, cy, bw, bh, aimHead));
