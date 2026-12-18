@@ -33,7 +33,7 @@ public class CaptureService extends Service {
     public static volatile boolean isRunning = false;
     private static final String TAG = "CaptureService";
     private static final String CH = "sa";
-    private static final int FOV_PX = 420;
+    private static final int FOV_PX = 380;
     private static final int SCALE = 2;
 
     private MediaProjection proj;
@@ -199,7 +199,8 @@ public class CaptureService extends Service {
             int iw = img.getWidth();
             int ih = img.getHeight();
 
-            ArrayList<CvEngine.Blob> blobs = cv.scan(buf, rowStride, pixelStride, iw, ih);
+            ArrayList<CvEngine.Blob> blobs = cv.scan(buf, rowStride, pixelStride,
+                                                     iw, ih, FOV_PX);
 
             logCounter++;
             if (logCounter % 45 == 0) {
@@ -224,10 +225,12 @@ public class CaptureService extends Service {
             float dxCap = jt[0] - capCx;
             float dyCap = jt[1] - capCy;
             float lenCap = (float) Math.sqrt(dxCap * dxCap + dyCap * dyCap);
-            if (lenCap < 3) return;
+            if (lenCap < 6) return;
 
             float mvXCap = dxCap * hm.strength();
             float mvYCap = dyCap * hm.strength();
+
+            // жёсткое ограничение шага — не даём прицелу «дёргаться»
             float mvLen = (float) Math.sqrt(mvXCap * mvXCap + mvYCap * mvYCap);
             int maxStepCap = hm.maxStep();
             if (mvLen > maxStepCap) {
@@ -235,19 +238,24 @@ public class CaptureService extends Service {
                 mvYCap *= maxStepCap / mvLen;
             }
 
-            mvXCap += (float)(Math.random() - 0.5) * 2.0f;
-            mvYCap += (float)(Math.random() - 0.5) * 2.0f;
+            // микро-шум, чтобы движение не было линейным
+            mvXCap += (float)(Math.random() - 0.5) * 1.5f;
+            mvYCap += (float)(Math.random() - 0.5) * 1.5f;
 
             float scaleX = realW / (float) iw;
             float scaleY = realH / (float) ih;
             float mvXReal = mvXCap * scaleX;
             float mvYReal = mvYCap * scaleY;
 
-            float startX = realW * 0.72f;
-            float startY = realH * 0.38f;
+            // старт в верхней свободной зоне, чтобы не перекрывать джойстик
+            float startX = realW * 0.5f;
+            float startY = realH * 0.08f;
 
+            float bend = (float)(Math.random() - 0.5) * 6f;
             long dur = hm.swipeDuration();
-            svc.fireSwipe(startX, startY, startX + mvXReal, startY + mvYReal, dur);
+            svc.fireSmoothSwipe(startX, startY,
+                                startX + mvXReal, startY + mvYReal,
+                                dur, bend);
             hm.markAim();
 
             if (logCounter % 45 == 0) {
@@ -287,4 +295,5 @@ public class CaptureService extends Service {
     }
 
     @Override public IBinder onBind(Intent i) { return null; }
+}@Override public IBinder onBind(Intent i) { return null; }
 }
