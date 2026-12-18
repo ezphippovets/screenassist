@@ -13,32 +13,46 @@ public class CvEngine {
         }
     }
 
-    // мелкая сетка чтобы не пропускать маленькие красные метки
     private static final int STEP = 2;
 
-    // допускаем и мелкие точки (метка на груди), и широкие полосы (BR)
-    private static final int MIN_W = 1, MAX_W = 400;
-    private static final int MIN_H = 1, MAX_H = 120;
+    // жёсткий фильтр, чтобы не ловить весь красный фон
+    private static final int MIN_W = 6, MAX_W = 110;
+    private static final int MIN_H = 3, MAX_H = 32;
+    private static final int MIN_AREA = 15;
+    private static final int MAX_AREA = 1400;
 
-    // расширенный красный: R заметно больше G и B
-    public int R_MIN = 110, G_MAX = 95, B_MAX = 95;
+    // отсекаем вытянутые полосы/фоны
+    private static final float MIN_ASPECT = 0.45f;
+    private static final float MAX_ASPECT = 3.8f;
+
+    // строгий красный
+    public int R_MIN = 125, G_MAX = 85, B_MAX = 85;
 
     public ArrayList<Blob> scan(ByteBuffer buf, int rowStride, int pixelStride,
-                                int w, int h) {
+                                int w, int h, int fovPx) {
         int gw = w / STEP;
         int gh = h / STEP;
         boolean[][] hit = new boolean[gh][gw];
 
+        float capCx = w / 2f;
+        float capCy = h / 2f;
+        float fovSq = (float) fovPx * fovPx;
+
         for (int y = 0, gy = 0; y < h; y += STEP, gy++) {
             int rowOff = y * rowStride;
             for (int x = 0, gx = 0; x < w; x += STEP, gx++) {
+                // сканируем только центральный FOV — меньше шума и нагрузки
+                float dx = x - capCx;
+                float dy = y - capCy;
+                if (dx * dx + dy * dy > fovSq) continue;
+
                 int off = rowOff + x * pixelStride;
                 int r = buf.get(off) & 0xFF;
                 int g = buf.get(off + 1) & 0xFF;
                 int b = buf.get(off + 2) & 0xFF;
 
-                // красный/оранжево-красный, заметно доминирует над зелёным и синим
-                if (r >= R_MIN && g <= G_MAX && b <= B_MAX && r > g + 35 && r > b + 35) {
+                if (r >= R_MIN && g <= G_MAX && b <= B_MAX
+                        && r > g + 35 && r > b + 35) {
                     hit[gy][gx] = true;
                 }
             }
@@ -76,19 +90,26 @@ public class CvEngine {
                     }
                 }
 
-                // отбрасываем одиночные шумовые пиксели
                 if (count < 2) continue;
 
                 int bw = (maxx - minx + 1) * STEP;
                 int bh = (maxy - miny + 1) * STEP;
+
                 if (bw < MIN_W || bw > MAX_W) continue;
                 if (bh < MIN_H || bh > MAX_H) continue;
 
-                // слишком большие засветки (пожар, вспышка) не трогаем
-                if (bw > 180 && bh > 60) continue;
+                int area = bw * bh;
+                if (area < MIN_AREA || area > MAX_AREA) continue;
+
+                float aspect = (float) bw / (float) bh;
+                if (aspect < MIN_ASPECT || aspect > MAX_ASPECT) continue;
 
                 float cx = (minx + maxx) * 0.5f * STEP;
                 float cy = (miny + maxy) * 0.5f * STEP;
+
+                // смещаем точку наводки ниже метки — на центр груди
+                cy += 8f;
+
                 out.add(new Blob(cx, cy, bw, bh));
             }
         }
