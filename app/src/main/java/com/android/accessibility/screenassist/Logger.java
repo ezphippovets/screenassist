@@ -14,6 +14,10 @@ public final class Logger {
         appCtx = ctx.getApplicationContext();
     }
 
+    public static Context getAppContext() {
+        return appCtx;
+    }
+
     public static void log(String msg) {
         if (appCtx == null) return;
         try {
