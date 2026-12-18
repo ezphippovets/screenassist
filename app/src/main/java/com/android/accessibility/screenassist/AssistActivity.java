@@ -12,9 +12,12 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import rikka.shizuku.Shizuku;
+
 public class AssistActivity extends Activity {
     private static final int REQ_CAPTURE = 2001;
     private static final int REQ_NOTIF = 2002;
+    private static final int REQ_SHIZUKU = 2003;
     private TextView status;
 
     @Override protected void onCreate(Bundle b) {
@@ -23,7 +26,7 @@ public class AssistActivity extends Activity {
 
         LinearLayout ll = new LinearLayout(this);
         ll.setOrientation(LinearLayout.VERTICAL);
-        ll.setPadding(60, 120, 60, 60);
+        ll.setPadding(60, 80, 60, 60);
 
         status = new TextView(this);
         status.setText("status: idle");
@@ -36,13 +39,33 @@ public class AssistActivity extends Activity {
             }
         }
 
+        Shizuku.addRequestPermissionResultListener((req, grant) -> {
+            runOnUiThread(() -> {
+                if (grant == PackageManager.PERMISSION_GRANTED) {
+                    if (ShizukuInput.init()) {
+                        status.setText("status: shizuku OK");
+                    } else {
+                        status.setText("status: shizuku init FAILED");
+                    }
+                } else {
+                    status.setText("status: shizuku permission denied");
+                }
+            });
+        });
+
+        Shizuku.addBinderReceivedListenerSticky(() -> runOnUiThread(this::setupShizuku));
+
         Button a11y = new Button(this);
-        a11y.setText("1. enable accessibility service");
+        a11y.setText("1. enable accessibility service (foreground detect)");
         a11y.setOnClickListener(v ->
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
 
+        Button shiz = new Button(this);
+        shiz.setText("2. grant shizuku");
+        shiz.setOnClickListener(v -> setupShizuku());
+
         Button cap = new Button(this);
-        cap.setText("2. grant capture");
+        cap.setText("3. grant capture");
         cap.setOnClickListener(v -> {
             MediaProjectionManager mpm = (MediaProjectionManager)
                 getSystemService(MEDIA_PROJECTION_SERVICE);
@@ -50,33 +73,54 @@ public class AssistActivity extends Activity {
         });
 
         Button test = new Button(this);
-        test.setText("3. test swipe");
+        test.setText("4. test shizuku swipe");
         test.setOnClickListener(v -> {
-            AssistService svc = AssistService.INST != null ? AssistService.INST.get() : null;
-            if (svc == null) {
-                status.setText("status: a11y NOT connected");
+            if (!ShizukuInput.isReady()) {
+                status.setText("status: shizuku NOT ready");
                 return;
             }
-            svc.fireSwipe(600, 400, 700, 450, 200);
-            status.setText("status: swipe sent");
+            new Thread(() -> {
+                ShizukuInput.swipe(600, 400, 700, 450, 100);
+                runOnUiThread(() -> status.setText("status: shizuku swipe sent"));
+            }).start();
         });
 
         Button stop = new Button(this);
-        stop.setText("4. stop capture");
+        stop.setText("5. stop capture");
         stop.setOnClickListener(v -> stopService(new Intent(this, CaptureService.class)));
 
         ll.addView(status);
         ll.addView(a11y);
+        ll.addView(shiz);
         ll.addView(cap);
         ll.addView(test);
         ll.addView(stop);
         setContentView(ll);
     }
 
+    private void setupShizuku() {
+        if (!Shizuku.pingBinder()) {
+            status.setText("status: shizuku not running — открой приложение Shizuku");
+            return;
+        }
+        if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+            if (ShizukuInput.init()) {
+                status.setText("status: shizuku OK");
+            } else {
+                status.setText("status: shizuku init FAILED");
+            }
+        } else {
+            Shizuku.requestPermission(REQ_SHIZUKU);
+        }
+    }
+
     @Override protected void onResume() {
         super.onResume();
         AssistService svc = AssistService.INST != null ? AssistService.INST.get() : null;
-        status.setText("status: a11y=" + (svc != null) + " capture=" + CaptureService.isRunning);
+        status.setText("status: a11y=" + (svc != null)
+            + " capture=" + CaptureService.isRunning
+            + " shizuku=" + ShizukuInput.isReady());
+        setupShizuku();
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
