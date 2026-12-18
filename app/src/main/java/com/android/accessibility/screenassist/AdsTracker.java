@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -82,8 +83,26 @@ public final class AdsTracker {
         new Thread(() -> {
             Process p = null;
             try {
-                p = Shizuku.newProcess(new String[]{"sh", "-c", "getevent -lt"}, null, null);
+                // Рефлексия для вызова приватного метода newProcess
+                Class<?> clazz = Class.forName("rikka.shizuku.Shizuku");
+                Method method = clazz.getDeclaredMethod(
+                        "newProcess",
+                        String[].class,
+                        String[].class,
+                        String.class
+                );
+                method.setAccessible(true);
+
+                Object remoteProcess = method.invoke(
+                        null,
+                        new String[]{"sh", "-c", "getevent -lt"},
+                        null,
+                        null
+                );
+
+                p = (Process) remoteProcess;
                 if (p == null) return;
+
                 available = true;
                 BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
                 Map<Integer, int[]> slots = new HashMap<>();
@@ -118,7 +137,6 @@ public final class AdsTracker {
                         else pos[1] = y;
                     }
 
-                    // калибровка: ловим первое уверенное касание
                     if (calibrating && System.currentTimeMillis() - lastCalSave > 600) {
                         for (Map.Entry<Integer, Boolean> e : slotDown.entrySet()) {
                             if (Boolean.TRUE.equals(e.getValue())) {
@@ -132,7 +150,6 @@ public final class AdsTracker {
                         }
                     }
 
-                    // проверка удержания пальца на кнопке ADS
                     boolean held = false;
                     if (targetRawX != -1 && targetRawY != -1) {
                         for (Map.Entry<Integer, Boolean> e : slotDown.entrySet()) {
