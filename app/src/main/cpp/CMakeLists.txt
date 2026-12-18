@@ -9,4 +9,4 @@ set_target_properties(touch_mux PROPERTIES
 )
 
 target_compile_options(touch_mux PRIVATE -O2 -Wall)
-target_link_libraries(touch_mux PRIVATE log pthread)
+target_link_libraries(touch_mux PRIVATE log)
