@@ -17,11 +17,11 @@ public class CvEngine {
     private static final int STEP = 2;
     private static final int MIN_W = 4, MAX_W = 75;
     private static final int MIN_H = 3, MAX_H = 24;
-    private static final int MIN_AREA = 16;
+    private static final int MIN_AREA = 12;
     private static final int MAX_AREA = 900;
     private static final float MIN_ASPECT = 0.45f;
     private static final float MAX_ASPECT = 3.4f;
-    private static final float MIN_FILL = 0.38f;
+    private static final float MIN_FILL = 0.30f;
 
     public int R_MIN = 125, G_MAX = 85, B_MAX = 85;
 
@@ -106,12 +106,12 @@ public class CvEngine {
                 float cx = (minx + maxx) * 0.5f * STEP;
                 float cy = (miny + maxy) * 0.5f * STEP;
 
-                // голова — только если маркер совсем крошечный
+                // если маркер совсем крошечный — видна только голова/плечо
                 boolean aimHead = (bh <= 4 && bw <= 7);
                 if (aimHead) {
                     cy -= 6f;
                 } else {
-                    cy += 10f;   // центр груди
+                    cy += 10f; // центр груди
                 }
 
                 out.add(new Blob(cx, cy, bw, bh, aimHead));
