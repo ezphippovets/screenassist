@@ -30,6 +30,11 @@ public class CaptureService extends Service {
     private static final int FOV_PX = 300;
     private static final int SCALE = 2;
 
+    // предиктив: на сколько мс вперёд ведём цель
+    private static final float LEAD_MS = 120f;
+    // максимум свинга в cap-пикселях, чтобы не улететь на другой конец
+    private static final float MAX_LEAD_PX = 70f;
+
     private MediaProjection proj;
     private VirtualDisplay vdisp;
     private ImageReader reader;
@@ -45,6 +50,11 @@ public class CaptureService extends Service {
     private int logCounter = 0;
 
     private final ExecutorService swipeExec = Executors.newSingleThreadExecutor();
+
+    // состояние предиктива
+    private float lastTx = -1, lastTy = -1;
+    private long lastTTime = 0;
+    private float velX = 0, velY = 0;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -161,6 +171,30 @@ public class CaptureService extends Service {
         reader.setOnImageAvailableListener(this::onFrame, bg);
     }
 
+    private void updateVelocity(float tx, float ty, long now) {
+        if (lastTx >= 0 && lastTTime > 0) {
+            long dt = now - lastTTime;
+            if (dt > 4 && dt < 400) {
+                float ivx = (tx - lastTx) / dt;   // px / ms
+                float ivy = (ty - lastTy) / dt;
+                // сглаживание
+                velX = velX * 0.65f + ivx * 0.35f;
+                velY = velY * 0.65f + ivy * 0.35f;
+            }
+        }
+        lastTx = tx;
+        lastTy = ty;
+        lastTTime = now;
+    }
+
+    private void resetPredict() {
+        lastTx = -1;
+        lastTy = -1;
+        lastTTime = 0;
+        velX = 0;
+        velY = 0;
+    }
+
     private void onFrame(ImageReader r) {
         if (!running) return;
 
@@ -182,10 +216,14 @@ public class CaptureService extends Service {
             logCounter++;
             if (logCounter % 45 == 0) {
                 Logger.log("frame " + iw + "x" + ih + " blobs=" + blobs.size()
-                    + " shizuku=" + ShizukuInput.isReady());
+                    + " shizuku=" + ShizukuInput.isReady()
+                    + " vel=(" + (int)velX + "," + (int)velY + ")");
             }
 
-            if (blobs.isEmpty()) return;
+            if (blobs.isEmpty()) {
+                resetPredict();
+                return;
+            }
             if (!ShizukuInput.isReady()) return;
 
             float capCx = iw / 2f;
@@ -193,17 +231,33 @@ public class CaptureService extends Service {
             CvEngine.Blob target = cv.nearestToCenter(blobs, capCx, capCy, FOV_PX);
             if (target == null) return;
 
+            long now = System.currentTimeMillis();
+            updateVelocity(target.cx, target.cy, now);
+
+            // предикт позиции через LEAD_MS
+            float predX = target.cx + velX * LEAD_MS;
+            float predY = target.cy + velY * LEAD_MS;
+
+            // ограничиваем свинг
+            float leadDx = predX - target.cx;
+            float leadDy = predY - target.cy;
+            float leadLen = (float) Math.sqrt(leadDx * leadDx + leadDy * leadDy);
+            if (leadLen > MAX_LEAD_PX) {
+                predX = target.cx + leadDx * (MAX_LEAD_PX / leadLen);
+                predY = target.cy + leadDy * (MAX_LEAD_PX / leadLen);
+            }
+
             if (hm.inSpawnPause()) return;
             if (hm.inKillPause()) return;
             if (hm.randomHandsOff()) return;
             if (hm.shouldSkipThisTick()) return;
             if (!hm.cooldownElapsed()) return;
 
-            float[] jt = hm.jitterTarget(target.cx, target.cy);
+            float[] jt = hm.jitterTarget(predX, predY);
             float dxCap = jt[0] - capCx;
             float dyCap = jt[1] - capCy;
             float lenCap = (float) Math.sqrt(dxCap * dxCap + dyCap * dyCap);
-            if (lenCap < 12) return;
+            if (lenCap < 10) return;
 
             float mvXCap = dxCap * hm.strength();
             float mvYCap = dyCap * hm.strength();
@@ -219,18 +273,19 @@ public class CaptureService extends Service {
             float mvXReal = mvXCap * scaleX;
             float mvYReal = mvYCap * scaleY;
 
-            // старт в свободной от HUD зоне — чуть левее и выше центра
-            // 25% ширины, 35% высоты — не джойстик, не кнопки справа, не центр прицела
-            float startX = realW * 0.25f;
-            float startY = realH * 0.35f;
+            // правая половина экрана — зона обзора, не джойстик
+            float startX = realW * 0.65f;
+            float startY = realH * 0.50f;
 
             long dur = hm.swipeDuration();
             final float fx = startX, fy = startY;
             final float fx2 = startX + mvXReal, fy2 = startY + mvYReal;
             final long fdur = dur;
+            final float fPredX = predX, fPredY = predY;
             swipeExec.execute(() -> {
                 boolean ok = ShizukuInput.swipe(fx, fy, fx2, fy2, fdur);
                 Logger.log("SWIPE ok=" + ok
+                    + " pred=(" + (int)fPredX + "," + (int)fPredY + ")"
                     + " from=(" + (int)fx + "," + (int)fy + ")"
                     + " to=(" + (int)fx2 + "," + (int)fy2 + ") dur=" + fdur);
             });
