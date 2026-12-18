@@ -2,14 +2,17 @@ package com.android.accessibility.screenassist;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.Gravity;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -20,21 +23,21 @@ public class AssistActivity extends Activity {
     private static final int REQ_NOTIF = 2002;
     private static final int REQ_SHIZUKU = 2003;
     private TextView status;
-    private Button adsOnlyBtn;
+    private SharedPreferences prefs;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         Logger.init(this);
-        AdsTracker.init(this);
+        prefs = getSharedPreferences("swipe_prefs", MODE_PRIVATE);
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
 
         LinearLayout ll = new LinearLayout(this);
         ll.setOrientation(LinearLayout.VERTICAL);
-        ll.setPadding(60, 50, 60, 50);
+        ll.setPadding(60, 40, 60, 40);
 
         status = new TextView(this);
         status.setText("status: idle");
-        status.setTextSize(16);
+        status.setTextSize(15);
 
         if (Build.VERSION.SDK_INT >= 33) {
             if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
@@ -44,15 +47,12 @@ public class AssistActivity extends Activity {
         }
 
         Shizuku.addRequestPermissionResultListener((req, grant) -> runOnUiThread(() -> {
-            if (grant == PackageManager.PERMISSION_GRANTED) {
-                ShizukuInput.init();
-            }
+            if (grant == PackageManager.PERMISSION_GRANTED) ShizukuInput.init();
         }));
 
         Button a11y = new Button(this);
         a11y.setText("1. enable accessibility service");
-        a11y.setOnClickListener(v ->
-            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        a11y.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
 
         Button shiz = new Button(this);
         shiz.setText("2. grant shizuku");
@@ -66,48 +66,68 @@ public class AssistActivity extends Activity {
             startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAPTURE);
         });
 
-        Button calAds = new Button(this);
-        calAds.setText("4. calibrate ADS button (tap then touch ADS spot)");
-        calAds.setOnClickListener(v -> {
-            AdsTracker.startCalibration();
-            status.setText("CALIBRATING ADS: touch where ADS button is in game...");
-            ll.postDelayed(() -> status.setText("status: adsCal=" + AdsTracker.isCalibrated()
-                + " raw=" + AdsTracker.isAdsHeld()), 2500);
-        });
-
-        adsOnlyBtn = new Button(this);
-        adsOnlyBtn.setText("5. ADS-only: " + (AdsTracker.isAdsOnlyEnabled() ? "ON" : "OFF"));
-        adsOnlyBtn.setOnClickListener(v -> {
-            boolean next = !AdsTracker.isAdsOnlyEnabled();
-            AdsTracker.setAdsOnlyEnabled(next);
-            adsOnlyBtn.setText("5. ADS-only: " + (next ? "ON" : "OFF"));
-        });
-
         Button test = new Button(this);
-        test.setText("6. test shizuku swipe");
+        test.setText("4. test shizuku swipe");
         test.setOnClickListener(v -> {
             if (!ShizukuInput.isReady()) {
                 status.setText("status: shizuku NOT ready");
                 return;
             }
             new Thread(() -> {
-                ShizukuInput.swipe(600, 400, 700, 450, 50);
+                ShizukuInput.swipe(600, 400, 700, 450, 40);
                 runOnUiThread(() -> status.setText("status: swipe sent"));
             }).start();
         });
 
         Button stop = new Button(this);
-        stop.setText("7. stop capture");
+        stop.setText("5. stop capture");
         stop.setOnClickListener(v -> stopService(new Intent(this, CaptureService.class)));
+
+        // поля настройки стартовой точки свайпа
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView label = new TextView(this);
+        label.setText("start X%,Y%: ");
+
+        EditText ex = new EditText(this);
+        ex.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        ex.setText(String.valueOf((int)(prefs.getFloat("start_x", 0.30f) * 100)));
+        ex.setWidth(100);
+
+        EditText ey = new EditText(this);
+        ey.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        ey.setText(String.valueOf((int)(prefs.getFloat("start_y", 0.35f) * 100)));
+        ey.setWidth(100);
+
+        Button save = new Button(this);
+        save.setText("save");
+        save.setOnClickListener(v -> {
+            try {
+                float x = Float.parseFloat(ex.getText().toString()) / 100f;
+                float y = Float.parseFloat(ey.getText().toString()) / 100f;
+                x = Math.max(0.05f, Math.min(0.95f, x));
+                y = Math.max(0.05f, Math.min(0.95f, y));
+                prefs.edit().putFloat("start_x", x).putFloat("start_y", y).apply();
+                status.setText("saved: start = " + (int)(x * 100) + "%, " + (int)(y * 100) + "%");
+            } catch (Exception e) {
+                status.setText("bad numbers");
+            }
+        });
+
+        row.addView(label);
+        row.addView(ex);
+        row.addView(ey);
+        row.addView(save);
 
         ll.addView(status);
         ll.addView(a11y);
         ll.addView(shiz);
         ll.addView(cap);
-        ll.addView(calAds);
-        ll.addView(adsOnlyBtn);
         ll.addView(test);
         ll.addView(stop);
+        ll.addView(row);
         setContentView(ll);
     }
 
@@ -129,8 +149,8 @@ public class AssistActivity extends Activity {
         status.setText("a11y=" + (svc != null)
             + " cap=" + CaptureService.isRunning
             + " shiz=" + ShizukuInput.isReady()
-            + " adsCal=" + AdsTracker.isCalibrated()
-            + " adsAvail=" + AdsTracker.isAvailable());
+            + " start=" + (int)(prefs.getFloat("start_x", 0.30f) * 100) + "%,"
+            + (int)(prefs.getFloat("start_y", 0.35f) * 100) + "%");
         setupShizuku();
     }
 
