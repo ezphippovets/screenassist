@@ -14,32 +14,32 @@ public class Humanizer {
     }
 
     public long nextCooldownMs() {
-        int base = 180 + r.nextInt(180);
-        if (r.nextInt(100) < 10) base += 100 + r.nextInt(150);
+        int base = 110 + r.nextInt(110);
+        if (r.nextInt(100) < 10) base += 90 + r.nextInt(120);
         return base;
     }
 
     public float strength() {
-        return 0.25f + r.nextFloat() * 0.18f;
+        return 0.30f + r.nextFloat() * 0.20f;
     }
 
     public int maxStep() {
-        return 8 + r.nextInt(8);
+        return 10 + r.nextInt(10);
     }
 
     public long swipeDuration() {
-        return 90 + r.nextInt(60);
+        return 60 + r.nextInt(50);
     }
 
     public float[] jitterTarget(float tx, float ty) {
-        float jx = (r.nextFloat() - 0.5f) * 6f;
-        float jy = (r.nextFloat() - 0.5f) * 6f;
+        float jx = (r.nextFloat() - 0.5f) * 5f;
+        float jy = (r.nextFloat() - 0.5f) * 5f;
         return new float[]{tx + jx, ty + jy};
     }
 
     public boolean shouldSkipThisTick() {
         if (suppressCounter > 0) { suppressCounter--; return true; }
-        if (r.nextInt(100) < 10) {
+        if (r.nextInt(100) < 8) {
             suppressCounter = r.nextInt(2);
             return true;
         }
@@ -51,15 +51,15 @@ public class Humanizer {
     }
 
     public boolean inKillPause() {
-        return System.currentTimeMillis() - lastKillGuess < 1400;
+        return System.currentTimeMillis() - lastKillGuess < 1100;
     }
 
     public boolean inSpawnPause() {
-        return System.currentTimeMillis() - matchStart < 700;
+        return System.currentTimeMillis() - matchStart < 600;
     }
 
     public boolean randomHandsOff() {
-        return r.nextInt(1000) < 6;
+        return r.nextInt(1000) < 5;
     }
 
     public boolean cooldownElapsed() {
