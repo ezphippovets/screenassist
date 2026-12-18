@@ -5,9 +5,7 @@ import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.MotionEvent;
-
 import java.lang.reflect.Method;
-
 import rikka.shizuku.ShizukuBinderWrapper;
 import rikka.shizuku.SystemServiceHelper;
 
@@ -25,11 +23,9 @@ public final class ShizukuInput {
             IBinder service = SystemServiceHelper.getSystemService("input");
             if (service == null) return false;
             IBinder wrapped = new ShizukuBinderWrapper(service);
-
             Class<?> stubClass = Class.forName("android.hardware.input.IInputManager$Stub");
             Method asInterface = stubClass.getMethod("asInterface", IBinder.class);
             Object proxy = asInterface.invoke(null, wrapped);
-
             Method inject = proxy.getClass().getMethod(
                 "injectInputEvent", InputEvent.class, int.class);
             inputManagerProxy = proxy;
@@ -37,7 +33,7 @@ public final class ShizukuInput {
             ready = true;
             return true;
         } catch (Throwable t) {
-            t.printStackTrace();
+            Logger.log("ShizukuInput init failed: " + t);
             ready = false;
             return false;
         }
@@ -49,22 +45,24 @@ public final class ShizukuInput {
             Object result = injectMethod.invoke(inputManagerProxy, event, 0);
             return Boolean.TRUE.equals(result);
         } catch (Throwable t) {
-            t.printStackTrace();
+            Logger.log("inject failed: " + t);
             return false;
         }
     }
 
-    public static void swipe(float x1, float y1, float x2, float y2, long durMs) {
-        if (!ready) return;
+    // возвращает true, если DOWN-событие реально прошло
+    public static boolean swipe(float x1, float y1, float x2, float y2, long durMs) {
+        if (!ready) return false;
         long downTime = SystemClock.uptimeMillis();
 
         MotionEvent down = MotionEvent.obtain(downTime, downTime,
             MotionEvent.ACTION_DOWN, 1, buildProps(), buildCoords(x1, y1),
             0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
-        inject(down);
+        boolean ok = inject(down);
         down.recycle();
+        if (!ok) return false;
 
-        int steps = Math.max(4, (int)(durMs / 12));
+        int steps = Math.max(6, (int)(durMs / 15));
         for (int i = 1; i <= steps; i++) {
             float t = i / (float)steps;
             float x = x1 + (x2 - x1) * t;
@@ -75,7 +73,7 @@ public final class ShizukuInput {
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
             inject(move);
             move.recycle();
-            try { Thread.sleep(Math.max(4, durMs / steps)); }
+            try { Thread.sleep(Math.max(8, durMs / steps)); }
             catch (InterruptedException ignored) {}
         }
 
@@ -85,6 +83,7 @@ public final class ShizukuInput {
             0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
         inject(up);
         up.recycle();
+        return true;
     }
 
     private static MotionEvent.PointerProperties[] buildProps() {
