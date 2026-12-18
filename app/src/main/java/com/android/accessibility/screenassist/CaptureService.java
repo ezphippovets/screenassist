@@ -288,5 +288,10 @@ public class CaptureService extends Service {
     }
 
     @Override public IBinder onBind(Intent i) { return null; }
+}       if (ht != null) ht.quitSafely();
+        super.onDestroy();
+    }
+
+    @Override public IBinder onBind(Intent i) { return null; }
 }nder onBind(Intent i) { return null; }
 }
