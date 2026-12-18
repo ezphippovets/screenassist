@@ -337,7 +337,7 @@ public class CaptureService extends Service {
             float mvXReal = mvXCap * scaleX;
             float mvYReal = mvYCap * scaleY;
 
-            float startX = startF * realW;
+            float startX = startFx * realW;
             float startY = startFy * realH;
 
             long dur = 30 + hm.swipeDuration() / 2;
