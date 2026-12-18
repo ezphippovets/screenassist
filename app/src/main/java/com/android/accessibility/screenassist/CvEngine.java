@@ -8,24 +8,23 @@ public class CvEngine {
     public static class Blob {
         public float cx, cy;
         public int w, h;
-        public Blob(float cx, float cy, int w, int h) {
-            this.cx = cx; this.cy = cy; this.w = w; this.h = h;
+        public boolean aimHead;
+        public Blob(float cx, float cy, int w, int h, boolean aimHead) {
+            this.cx = cx; this.cy = cy; this.w = w; this.h = h; this.aimHead = aimHead;
         }
     }
 
     private static final int STEP = 2;
 
-    // жёсткий фильтр, чтобы не ловить весь красный фон
-    private static final int MIN_W = 6, MAX_W = 110;
-    private static final int MIN_H = 3, MAX_H = 32;
-    private static final int MIN_AREA = 15;
-    private static final int MAX_AREA = 1400;
+    private static final int MIN_W = 4, MAX_W = 75;
+    private static final int MIN_H = 3, MAX_H = 24;
+    private static final int MIN_AREA = 16;
+    private static final int MAX_AREA = 900;
 
-    // отсекаем вытянутые полосы/фоны
     private static final float MIN_ASPECT = 0.45f;
-    private static final float MAX_ASPECT = 3.8f;
+    private static final float MAX_ASPECT = 3.4f;
+    private static final float MIN_FILL = 0.38f;
 
-    // строгий красный
     public int R_MIN = 125, G_MAX = 85, B_MAX = 85;
 
     public ArrayList<Blob> scan(ByteBuffer buf, int rowStride, int pixelStride,
@@ -41,7 +40,6 @@ public class CvEngine {
         for (int y = 0, gy = 0; y < h; y += STEP, gy++) {
             int rowOff = y * rowStride;
             for (int x = 0, gx = 0; x < w; x += STEP, gx++) {
-                // сканируем только центральный FOV — меньше шума и нагрузки
                 float dx = x - capCx;
                 float dy = y - capCy;
                 if (dx * dx + dy * dy > fovSq) continue;
@@ -52,7 +50,7 @@ public class CvEngine {
                 int b = buf.get(off + 2) & 0xFF;
 
                 if (r >= R_MIN && g <= G_MAX && b <= B_MAX
-                        && r > g + 35 && r > b + 35) {
+                        && r > g + 40 && r > b + 40) {
                     hit[gy][gx] = true;
                 }
             }
@@ -104,13 +102,23 @@ public class CvEngine {
                 float aspect = (float) bw / (float) bh;
                 if (aspect < MIN_ASPECT || aspect > MAX_ASPECT) continue;
 
+                // отсекаем кольца мишеней и тонкие дуги
+                float fill = (count * STEP * STEP) / (float) area;
+                if (fill < MIN_FILL) continue;
+
                 float cx = (minx + maxx) * 0.5f * STEP;
                 float cy = (miny + maxy) * 0.5f * STEP;
 
-                // смещаем точку наводки ниже метки — на центр груди
-                cy += 8f;
+                // Если маркер маленький/узкий — вероятно видна только голова/плечо: целимся выше.
+                // Если маркер полноразмерный — целимся в центр груди (ниже маркера).
+                boolean aimHead = (bh <= 6 || bw <= 8);
+                if (aimHead) {
+                    cy -= 8f;
+                } else {
+                    cy += 12f;
+                }
 
-                out.add(new Blob(cx, cy, bw, bh));
+                out.add(new Blob(cx, cy, bw, bh, aimHead));
             }
         }
         return out;
