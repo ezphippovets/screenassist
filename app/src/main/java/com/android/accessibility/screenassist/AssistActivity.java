@@ -29,6 +29,7 @@ public class AssistActivity extends Activity {
         status.setText("status: idle");
         status.setTextSize(18);
 
+        // Запрос POST_NOTIFICATIONS на Android 13+
         if (Build.VERSION.SDK_INT >= 33) {
             if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                     != PackageManager.PERMISSION_GRANTED) {
@@ -54,7 +55,7 @@ public class AssistActivity extends Activity {
         test.setOnClickListener(v -> {
             AssistService svc = AssistService.INST != null ? AssistService.INST.get() : null;
             if (svc == null) {
-                status.setText("status: accessibility service NOT connected");
+                status.setText("status: a11y NOT connected");
                 return;
             }
             svc.fireSwipe(600, 400, 700, 450, 200);
@@ -76,8 +77,7 @@ public class AssistActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         AssistService svc = AssistService.INST != null ? AssistService.INST.get() : null;
-        status.setText("status: a11y=" + (svc != null) +
-            " capture=" + CaptureService.isRunning);
+        status.setText("status: a11y=" + (svc != null) + " capture=" + CaptureService.isRunning);
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
@@ -86,8 +86,12 @@ public class AssistActivity extends Activity {
             Intent svc = new Intent(this, CaptureService.class);
             svc.putExtra("code", res);
             svc.putExtra("data", data);
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
-            else startService(svc);
+            // На Android 8+ используем startForegroundService
+            if (Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(svc);
+            } else {
+                startService(svc);
+            }
             status.setText("status: capture starting...");
         } else {
             status.setText("status: capture denied (res=" + res + ")");
