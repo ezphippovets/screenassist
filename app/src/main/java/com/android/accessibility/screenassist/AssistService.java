@@ -9,19 +9,8 @@ import java.lang.ref.WeakReference;
 
 public class AssistService extends AccessibilityService {
     public static volatile WeakReference<AssistService> INST;
-    private static volatile int stashedCode = -1;
-    private static volatile Intent stashedData;
-
     private static final String GAME = "com.activision.callofduty.shooter";
     private volatile boolean gameForeground = false;
-
-    public static void stashProjection(int code, Intent data) {
-        stashedCode = code; stashedData = data;
-    }
-
-    public static boolean hasProjection() {
-        return stashedCode != -1 && stashedData != null;
-    }
 
     @Override protected void onServiceConnected() {
         super.onServiceConnected();
@@ -31,18 +20,10 @@ public class AssistService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         if (e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence pkg = e.getPackageName();
-        boolean inGame = pkg != null && GAME.contentEquals(pkg);
+        gameForeground = pkg != null && GAME.contentEquals(pkg);
 
-        if (inGame && !gameForeground) {
-            gameForeground = true;
-            if (hasProjection()) {
-                Intent svc = new Intent(this, CaptureService.class);
-                svc.putExtra("code", stashedCode);
-                svc.putExtra("data", stashedData);
-                startForegroundService(svc);
-            }
-        } else if (!inGame && gameForeground) {
-            gameForeground = false;
+        // Если игра свернулась — останавливаем захват, чтобы не палить сервис
+        if (!gameForeground) {
             stopService(new Intent(this, CaptureService.class));
         }
     }
