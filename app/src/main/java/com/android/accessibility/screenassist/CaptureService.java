@@ -33,7 +33,7 @@ public class CaptureService extends Service {
     public static volatile boolean isRunning = false;
     private static final String TAG = "CaptureService";
     private static final String CH = "sa";
-    private static final int FOV_PX = 320;
+    private static final int FOV_PX = 420;
     private static final int SCALE = 2;
 
     private MediaProjection proj;
@@ -103,7 +103,6 @@ public class CaptureService extends Service {
         Intent data = it != null ? it.getParcelableExtra("data") : null;
         log("onStartCommand code=" + code + " data=" + (data != null));
 
-        // 1. ВСЕГДА сначала foreground, иначе Android 16 убьёт сервис
         Notification n = notif();
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
@@ -112,14 +111,12 @@ public class CaptureService extends Service {
         }
         log("startForeground OK");
 
-        // 2. Проверяем data (code=-1 это нормальный RESULT_OK)
         if (data == null) {
             log("data == null, stopSelf");
             stopSelf();
             return START_NOT_STICKY;
         }
 
-        // 3. Получаем проекцию
         try {
             MediaProjectionManager mpm = (MediaProjectionManager)
                 getSystemService(MEDIA_PROJECTION_SERVICE);
@@ -137,7 +134,6 @@ public class CaptureService extends Service {
             return START_NOT_STICKY;
         }
 
-        // 4. Callback ДО createVirtualDisplay
         proj.registerCallback(new MediaProjection.Callback() {
             @Override public void onStop() {
                 log("MediaProjection onStop");
@@ -148,7 +144,6 @@ public class CaptureService extends Service {
         }, bg);
         log("callback registered");
 
-        // 5. VirtualDisplay
         try {
             updateSize();
             log("size real=" + realW + "x" + realH + " cap=" + capW + "x" + capH);
@@ -190,7 +185,7 @@ public class CaptureService extends Service {
         if (!running) return;
 
         AssistService svc = AssistService.INST != null ? AssistService.INST.get() : null;
-        if (svc == null || !svc.isGameForeground()) return;
+        if (svc == null) return;
 
         Image img = null;
         try { img = r.acquireLatestImage(); } catch (Exception e) { return; }
@@ -207,8 +202,9 @@ public class CaptureService extends Service {
             ArrayList<CvEngine.Blob> blobs = cv.scan(buf, rowStride, pixelStride, iw, ih);
 
             logCounter++;
-            if (logCounter % 60 == 0) {
-                log("frame " + iw + "x" + ih + " blobs=" + blobs.size());
+            if (logCounter % 45 == 0) {
+                log("frame " + iw + "x" + ih + " fg=" + svc.isGameForeground()
+                    + " blobs=" + blobs.size());
             }
 
             if (blobs.isEmpty()) return;
@@ -228,7 +224,7 @@ public class CaptureService extends Service {
             float dxCap = jt[0] - capCx;
             float dyCap = jt[1] - capCy;
             float lenCap = (float) Math.sqrt(dxCap * dxCap + dyCap * dyCap);
-            if (lenCap < 4) return;
+            if (lenCap < 3) return;
 
             float mvXCap = dxCap * hm.strength();
             float mvYCap = dyCap * hm.strength();
@@ -239,20 +235,26 @@ public class CaptureService extends Service {
                 mvYCap *= maxStepCap / mvLen;
             }
 
-            mvXCap += (float)(Math.random() - 0.5) * 1.5f;
-            mvYCap += (float)(Math.random() - 0.5) * 1.5f;
+            mvXCap += (float)(Math.random() - 0.5) * 2.0f;
+            mvYCap += (float)(Math.random() - 0.5) * 2.0f;
 
             float scaleX = realW / (float) iw;
             float scaleY = realH / (float) ih;
             float mvXReal = mvXCap * scaleX;
             float mvYReal = mvYCap * scaleY;
 
-            float startX = realW * 0.65f;
-            float startY = realH * 0.50f;
+            // старт в свободной зоне справа-сверху, чтобы не жать кнопки HUD
+            float startX = realW * 0.72f;
+            float startY = realH * 0.38f;
 
             long dur = hm.swipeDuration();
             svc.fireSwipe(startX, startY, startX + mvXReal, startY + mvYReal, dur);
             hm.markAim();
+
+            if (logCounter % 45 == 0) {
+                log("AIM target=(" + (int)target.cx + "," + (int)target.cy + ")"
+                    + " len=" + (int)lenCap + " move=(" + (int)mvXReal + "," + (int)mvYReal + ")");
+            }
 
             if (lenCap > FOV_PX * 0.9f) hm.notifyLikelyKill();
 
@@ -286,4 +288,5 @@ public class CaptureService extends Service {
     }
 
     @Override public IBinder onBind(Intent i) { return null; }
+}nder onBind(Intent i) { return null; }
 }
