@@ -11,6 +11,7 @@ public final class TouchHelper {
     private static volatile Socket socket;
     private static volatile OutputStream out;
     private static volatile boolean running = false;
+    private static volatile long lastAimSent = 0;
 
     public static boolean start() {
         if (running) return true;
@@ -18,7 +19,6 @@ public final class TouchHelper {
         if (ctx == null) return false;
 
         try {
-            // nativeLibraryDir — это папка (без / в конце), File сам добавит разделитель
             File soFile = new File(ctx.getApplicationInfo().nativeLibraryDir, "libtouch_helper.so");
             String soPath = soFile.getAbsolutePath();
             Logger.log("TouchHelper trying: " + soPath);
@@ -28,7 +28,6 @@ public final class TouchHelper {
                 return false;
             }
 
-            // newProcess в Shizuku приватный — вызываем через рефлексию
             Class<?> shizukuClass = Class.forName("rikka.shizuku.Shizuku");
             Method newProcess = shizukuClass.getDeclaredMethod(
                 "newProcess", String[].class, String[].class, String.class);
@@ -45,12 +44,12 @@ public final class TouchHelper {
                 return false;
             }
 
-            // ждём, пока helper поднимет сокет
-            for (int i = 0; i < 30; i++) {
+            for (int i = 0; i < 40; i++) {
                 try {
                     socket = new Socket("127.0.0.1", PORT);
                     out = socket.getOutputStream();
                     running = true;
+                    lastAimSent = System.currentTimeMillis();
                     Logger.log("TouchHelper started on port " + PORT);
                     return true;
                 } catch (Exception e) {
@@ -68,14 +67,24 @@ public final class TouchHelper {
 
     public static void aimDown(float x, float y) {
         send("1 " + (int)x + " " + (int)y + "\n");
+        lastAimSent = System.currentTimeMillis();
     }
 
     public static void aimMove(float x, float y) {
         send("2 " + (int)x + " " + (int)y + "\n");
+        lastAimSent = System.currentTimeMillis();
     }
 
     public static void aimUp() {
         send("3\n");
+    }
+
+    public static void heartbeat() {
+        if (running && System.currentTimeMillis() - lastAimSent > 2000) {
+            // просто шлём noop (move в текущую позицию), чтобы не было timeout в helper
+            send("2 0 0\n");
+            lastAimSent = System.currentTimeMillis();
+        }
     }
 
     private static void send(String s) {
