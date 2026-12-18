@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
@@ -30,9 +31,7 @@ public class CaptureService extends Service {
     private static final int FOV_PX = 300;
     private static final int SCALE = 2;
 
-    // предиктив: на сколько мс вперёд ведём цель
     private static final float LEAD_MS = 120f;
-    // максимум свинга в cap-пикселях, чтобы не улететь на другой конец
     private static final float MAX_LEAD_PX = 70f;
 
     private MediaProjection proj;
@@ -51,14 +50,16 @@ public class CaptureService extends Service {
 
     private final ExecutorService swipeExec = Executors.newSingleThreadExecutor();
 
-    // состояние предиктива
     private float lastTx = -1, lastTy = -1;
     private long lastTTime = 0;
     private float velX = 0, velY = 0;
 
+    private SharedPreferences prefs;
+
     @Override public void onCreate() {
         super.onCreate();
         Logger.init(this);
+        prefs = getSharedPreferences("swipe_prefs", MODE_PRIVATE);
         Logger.log("onCreate");
         ht = new HandlerThread("cv");
         ht.start();
@@ -175,9 +176,8 @@ public class CaptureService extends Service {
         if (lastTx >= 0 && lastTTime > 0) {
             long dt = now - lastTTime;
             if (dt > 4 && dt < 400) {
-                float ivx = (tx - lastTx) / dt;   // px / ms
+                float ivx = (tx - lastTx) / dt;
                 float ivy = (ty - lastTy) / dt;
-                // сглаживание
                 velX = velX * 0.65f + ivx * 0.35f;
                 velY = velY * 0.65f + ivy * 0.35f;
             }
@@ -234,11 +234,9 @@ public class CaptureService extends Service {
             long now = System.currentTimeMillis();
             updateVelocity(target.cx, target.cy, now);
 
-            // предикт позиции через LEAD_MS
             float predX = target.cx + velX * LEAD_MS;
             float predY = target.cy + velY * LEAD_MS;
 
-            // ограничиваем свинг
             float leadDx = predX - target.cx;
             float leadDy = predY - target.cy;
             float leadLen = (float) Math.sqrt(leadDx * leadDx + leadDy * leadDy);
@@ -273,11 +271,11 @@ public class CaptureService extends Service {
             float mvXReal = mvXCap * scaleX;
             float mvYReal = mvYCap * scaleY;
 
-            // правая половина экрана — зона обзора, не джойстик
-            float startX = realW * 0.65f;
-            float startY = realH * 0.50f;
+            // стартовая точка из настроек (по умолчанию 30% X, 35% Y)
+            float startX = prefs.getFloat("start_x", 0.30f) * realW;
+            float startY = prefs.getFloat("start_y", 0.35f) * realH;
 
-            long dur = hm.swipeDuration();
+            long dur = 30 + hm.swipeDuration() / 2;
             final float fx = startX, fy = startY;
             final float fx2 = startX + mvXReal, fy2 = startY + mvYReal;
             final long fdur = dur;
