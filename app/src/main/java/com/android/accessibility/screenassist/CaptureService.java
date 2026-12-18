@@ -150,10 +150,9 @@ public class CaptureService extends Service {
             return START_NOT_STICKY;
         }
 
-        // пробуем стартовать TouchHelper
         bg.post(() -> {
-            boolean ok = TouchHelper.start();
-            Logger.log("TouchHelper start: " + ok);
+            boolean ok = TouchMuxClient.start();
+            Logger.log("TouchMuxClient start: " + ok);
         });
 
         return START_NOT_STICKY;
@@ -273,7 +272,7 @@ public class CaptureService extends Service {
                 Logger.log("frame " + iw + "x" + ih
                     + " blobs=" + blobs.size()
                     + " " + sb.toString()
-                    + " th=" + TouchHelper.isRunning());
+                    + " tmux=" + TouchMuxClient.isRunning());
             }
 
             if (blobs.isEmpty()) {
@@ -295,7 +294,7 @@ public class CaptureService extends Service {
             }
 
             if (target == null) return;
-            if (!TouchHelper.isRunning()) return;
+            if (!TouchMuxClient.isRunning()) return;
 
             long now = System.currentTimeMillis();
             updateVelocity(target.cx, target.cy, now);
@@ -354,17 +353,17 @@ public class CaptureService extends Service {
                 + " dur=" + fdur);
 
             swipeExec.execute(() -> {
-                TouchHelper.aimDown(fx, fy);
+                TouchMuxClient.aimDown(fx, fy);
                 int steps = Math.max(4, (int)(fdur / 15));
                 for (int i = 1; i <= steps; i++) {
                     float t = i / (float)steps;
                     float x = fx + (fx2 - fx) * t;
                     float y = fy + (fy2 - fy) * t;
-                    TouchHelper.aimMove(x, y);
+                    TouchMuxClient.aimMove(x, y);
                     try { Thread.sleep(Math.max(8, fdur / steps)); }
                     catch (InterruptedException ignored) {}
                 }
-                TouchHelper.aimUp();
+                TouchMuxClient.aimUp();
             });
             hm.markAim();
 
@@ -376,7 +375,7 @@ public class CaptureService extends Service {
 
         frameCounter++;
         if (frameCounter % 30 == 0) {
-            TouchHelper.heartbeat();
+            TouchMuxClient.heartbeat();
             WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
             DisplayMetrics dm = new DisplayMetrics();
             wm.getDefaultDisplay().getRealMetrics(dm);
@@ -393,7 +392,7 @@ public class CaptureService extends Service {
         Logger.log("onDestroy");
         running = false;
         isRunning = false;
-        TouchHelper.stop();
+        TouchMuxClient.stop();
         swipeExec.shutdownNow();
         if (vdisp != null) { vdisp.release(); vdisp = null; }
         if (reader != null) { reader.close(); reader = null; }
